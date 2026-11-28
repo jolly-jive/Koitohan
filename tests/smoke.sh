@@ -71,10 +71,11 @@ WAIT_TRIES=40
 function cleanup() {
   rm -f "${ASKPASS}"
   docker rm -f "${EGRESS_NAME}" > /dev/null 2>&1
+  # --profile on the command line replaces COMPOSE_PROFILES, so ntp is named again
   if [[ -n "${KEEP}" ]]; then
-    echo "test stack left up: ${COMPOSE[*]} --profile pair down -v && rm -rf tests/generated"
+    echo "test stack left up: ${COMPOSE[*]} --profile pair --profile ntp down -v && rm -rf tests/generated"
   else
-    "${COMPOSE[@]}" --profile pair down -v > /dev/null 2>&1
+    "${COMPOSE[@]}" --profile pair --profile ntp down -v > /dev/null 2>&1
     rm -rf "${KOITOHAN_GENERATED_ROOT}"
   fi
 }
@@ -153,8 +154,9 @@ function indent() {
   sed 's/^/      | /'
 }
 
+# the last lines of the log of SERVICE: 5, or as many as given
 function show_logs() {
-  "${COMPOSE[@]}" logs --tail 5 "${1}" 2>&1 | indent
+  "${COMPOSE[@]}" logs --tail "${2:-5}" "${1}" 2>&1 | indent
 }
 
 # Counts one check and prints its line: PASSED when WHY is empty, WHY
@@ -2067,7 +2069,8 @@ check_ldap 'replication' 'host A' "1 1 1 id 1 provider=ldaps://${PEER_ADDRESS}:6
 
 # Host B starts empty, and receives the data from host A. A failed bind
 # leaves a record of ppolicy on host A first, which has to come along.
-on_ldap openldap 'ldapwhoami -x -H ldapi:/// -D "uid=readonly01,ou=People,${SUFFIX}" -w wrong-password' > /dev/null
+OUT=$(on_ldap openldap 'ldapwhoami -x -H ldapi:/// -D "uid=readonly01,ou=People,${SUFFIX}" -w wrong-password')
+check_found 'pair receive' 'bind on A' 'Invalid credentials (49)' "${OUT}"
 # Host A is away when host B starts. Host B waits for it, and does not
 # listen on LDAPS meanwhile.
 "${COMPOSE[@]}" stop openldap > /dev/null 2>&1
@@ -2143,8 +2146,14 @@ if ! "${COMPOSE[@]}" up -d --no-deps --force-recreate freeradius > /dev/null 2>&
   exit 1
 fi
 check 'pair' 127.0.0.1 pair01 "${PASS_OTHER}" Accept 'AVPair = "shell:priv-lvl=1"'
-# a failure on host A reaches host B
-on_ldap openldap 'ldapwhoami -x -H ldapi:/// -D "uid=pair01,ou=People,${SUFFIX}" -w wrong-password' > /dev/null
+# a failure on host A reaches host B. Host A is checked first, with what
+# the bind returned and what host A wrote, so that a failure tells
+# where it stopped.
+OUT=$(on_ldap openldap 'ldapwhoami -x -H ldapi:/// -D "uid=pair01,ou=People,${SUFFIX}" -w wrong-password')
+check_found 'pair' 'bind on A' 'Invalid credentials (49)' "${OUT}"
+check_found 'pair' 'recorded on A' 'pwdFailureTime:' \
+  "$(on_ldap openldap 'ldapsearch -LLL -Q -Y EXTERNAL -H ldapi:/// -b "uid=pair01,ou=People,${SUFFIX}" -s base pwdFailureTime entryCSN modifyTimestamp')" \
+  || show_logs openldap 20
 check_pair_same 'failure on A'
 check_found 'pair' 'failure on A' 'pwdFailureTime:' \
   "$(on_ldap openldap-b 'ldapsearch -LLL -Q -Y EXTERNAL -H ldapi:/// -b "uid=pair01,ou=People,${SUFFIX}" -s base pwdFailureTime')"
