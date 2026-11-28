@@ -71,10 +71,11 @@ WAIT_TRIES=40
 function cleanup() {
   rm -f "${ASKPASS}"
   docker rm -f "${EGRESS_NAME}" > /dev/null 2>&1
+  # --profile on the command line replaces COMPOSE_PROFILES, so ntp is named again
   if [[ -n "${KEEP}" ]]; then
-    echo "test stack left up: ${COMPOSE[*]} --profile pair down -v && rm -rf tests/generated"
+    echo "test stack left up: ${COMPOSE[*]} --profile pair --profile ntp down -v && rm -rf tests/generated"
   else
-    "${COMPOSE[@]}" --profile pair down -v > /dev/null 2>&1
+    "${COMPOSE[@]}" --profile pair --profile ntp down -v > /dev/null 2>&1
     rm -rf "${KOITOHAN_GENERATED_ROOT}"
   fi
 }
