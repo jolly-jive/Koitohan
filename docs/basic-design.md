@@ -1,6 +1,6 @@
 # A little and kawaii network backend server `Koitohan` 基本設計書
 
-この文書は概要と目次である。3 章から 8 章と 12 章の本文は、章ごとのファイルに分けて [design/](design/) に置いている。章と節の番号は、分ける前のままである。
+この文書は概要と目次である。3 章から 9 章と 12 章の本文は、章ごとのファイルに分けて [design/](design/) に置いている。章と節の番号は、分ける前のままである。
 
 ## 1. 目的
 
@@ -172,16 +172,16 @@ Raspberry Pi 5 を Docker ホストとして利用し、
 
 ## 9. Raspberry Pi 5 リソース設計
 
-- **CPU:** 全サービス軽量のため余裕あり。RADIUS / LDAP は CPU負荷ほぼゼロ、SYSLOG がログ量に応じて多少負荷。
-- **メモリ:** 4GB で十分、8GB なら余裕。
-- **ストレージ:** NVMe 256〜512GB を推奨（SYSLOG 3年保持を考慮）。
+本文: [design/09-resources.md](design/09-resources.md)
+
+- 9.1 ストレージの構成（SD カードと NVMe）
 
 ---
 
 ## 10. フォルダ構成
 
 ```text
-/srv/docker/
+/srv/koitohan/             ← 9.1 節
   ├── compose.yaml
   ├── Makefile
   ├── .env                 ← 唯一の設定元
@@ -201,7 +201,7 @@ Raspberry Pi 5 を Docker ホストとして利用し、
   ├── syslog-ng/
   ├── tftpd-hpa/
   │     ├── build/         ← イメージの Dockerfile
-  │     ├── configs.img    ← configs/ にマウントするループバックイメージ
+  │     ├── configs.img    ← configs/ にマウントするループバックイメージ（9.1 節のレイアウトでは LV に替える）
   │     ├── log/           ← 転送の記録
   │     └── tftpboot/
   │           ├── firmware/
