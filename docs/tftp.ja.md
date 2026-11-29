@@ -7,7 +7,7 @@ tftpd-hpa が、`tftpd-hpa/tftpboot/` を TFTP のルートとして公開しま
 | ディレクトリ                   | 用途                                           | 機器からの操作     |
 | ------------------------------ | ---------------------------------------------- | ------------------ |
 | `tftpd-hpa/tftpboot/firmware/` | ファームウェアなど、機器へ配布するファイル     | 取得のみ           |
-| `tftpd-hpa/tftpboot/configs/`  | 機器がアップロードするコンフィグのバックアップ | 取得とアップロード |
+| `tftpd-hpa/tftpboot/configs/`  | 機器がアップロードや取得をするコンフィグ       | 取得とアップロード |
 
 配布するファイルは、Docker ホスト上で `firmware/` に置きます。ロール `admin` のユーザーは、OpenSSH のコンテナに SSH でログインして、`/tftpboot/firmware/` にファイルを置き、`/tftpboot/configs/` からコンフィグを取り出せます(「[ユーザーズガイド](user-guide.ja.md#ファームウェアを配るコンフィグを取り出すadmin-のみ)」を参照)。機器からは `firmware/<ファイル名>`、`configs/<ファイル名>` というパスで指定します。Cisco IOS での例:
 
@@ -15,6 +15,8 @@ tftpd-hpa が、`tftpd-hpa/tftpboot/` を TFTP のルートとして公開しま
 copy running-config tftp://<ホスト>/configs/core-switch.cfg
 copy tftp://<ホスト>/firmware/image.bin flash:
 ```
+
+`configs/` は、機器と Koitohan のあいだでコンフィグをやり取りする場所で、保管する場所ではありません。69/udp に届く相手なら誰でもファイルを読めて、上書きもでき、`bin/backup.sh` もバックアップしません(「[バックアップと復元](backup.ja.md#バックアップに入るもの)」を参照)。残しておきたいコンフィグは取り出してください。
 
 ## アップロード先の容量を制限する(強く推奨)
 

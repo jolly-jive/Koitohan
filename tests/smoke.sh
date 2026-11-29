@@ -1994,8 +1994,8 @@ check 'ldap down' 127.0.0.1 admin01 "${PASS_ADMIN}" Accept 'AVPair = "shell:priv
 # Backup and restore. A backup of the test stack, a change after it,
 # then openldap made again with empty volumes and the backup loaded into
 # it. The change has to be gone, and what was there at the backup has to
-# be back: the users, their passwords and roles, the next uidNumber, and
-# the files in configs/ with their owners. bin/backup.sh and
+# be back: the users, their passwords and roles, and the next uidNumber.
+# configs/ of TFTP is not taken (docs/backup.md). bin/backup.sh and
 # bin/restore_ldap.sh find the test stack through COMPOSE_PROJECT_NAME
 # and COMPOSE_FILE, and bin/backup.sh its files through the mounts of
 # its containers.
@@ -2003,10 +2003,6 @@ STACK=(env COMPOSE_PROJECT_NAME=koitohan-test COMPOSE_FILE=compose.yaml:tests/co
 BACKUP_DIR="${KOITOHAN_GENERATED_ROOT}/backup"
 BACKUP_HOST=${HOSTNAME%%.*}
 mkdir -p "${BACKUP_DIR}"
-"${COMPOSE[@]}" exec -T tftpd-hpa sh -c '
-  echo koitohan-smoke > /tftpboot/configs/smoke.cfg \
-  && chown 1000:10001 /tftpboot/configs/smoke.cfg \
-  && chmod 640 /tftpboot/configs/smoke.cfg'
 # older archives of this host. -k 2 keeps the newer one and the new one.
 touch "${BACKUP_DIR}/koitohan-${BACKUP_HOST}-20000101-000000.tar.gz" \
       "${BACKUP_DIR}/koitohan-${BACKUP_HOST}-20000102-000000.tar.gz"
@@ -2026,13 +2022,15 @@ OUT=$(tar -t -z -f "${ARCHIVE}" 2>&1)
 WHY=''
 for MEMBER in .env freeradius/config/clients.conf \
   openssh/hostkeys/ssh_host_ed25519_key ldap/config.ldif ldap/data.ldif \
-  tftp-configs.tar koitohan-backup.txt
+  koitohan-backup.txt
 do
   grep -q -x -F -- "${MEMBER}" <<< "${OUT}" || WHY="${WHY} ${MEMBER}"
 done
 grep -q '/$' <<< "${OUT}" && WHY="${WHY} (directories)"
 # nothing is kept in secrets/ any more
 grep -q '^secrets/' <<< "${OUT}" && WHY="${WHY} (secrets/)"
+# nor configs/ of TFTP, which earlier versions took as tftp-configs.tar
+grep -q 'configs' <<< "${OUT}" && WHY="${WHY} (configs/)"
 [[ -z "${WHY}" ]] && OUT='all members'
 check_found 'backup' 'members' 'all members' "${OUT}"
 
@@ -2044,7 +2042,6 @@ check_found 'backup' 'files' 'files of the stack' "${OUT}"
 
 # the change after the backup
 check_users 'backup' 'deleted smoke02' '' delete smoke02
-"${COMPOSE[@]}" exec -T tftpd-hpa rm -f /tftpboot/configs/smoke.cfg
 
 OUT=$("${STACK[@]}" bin/restore_ldap.sh "${ARCHIVE}" 2>&1 < /dev/null)
 check_found 'restore' 'running' 'is not empty' "${OUT}"
@@ -2074,13 +2071,6 @@ check_found 'restore' 'openldap' 'not seeded' "${OUT}"
 check 'restore' 127.0.0.1 smoke02 "${NEW_PASS}" Accept 'AVPair = "shell:priv-lvl=1"'
 check_ssh 'restore' readonly01 "${NEW_PASS}" 'koitohan readonly' 'id -Gn' < /dev/null
 check_users 'restore' 'uidNumber 10006' "${NEW_PASS}" add smoke03 operator
-
-# configs/, as docs/backup.md restores it
-OUT=$(tar -x -O -z -f "${ARCHIVE}" tftp-configs.tar \
-      | "${COMPOSE[@]}" exec -T tftpd-hpa tar -x -f - -C /tftpboot 2>&1 \
-      && "${COMPOSE[@]}" exec -T tftpd-hpa sh -c '
-           F=/tftpboot/configs/smoke.cfg; echo "$(stat -c "%u:%g %a" ${F}) $(cat ${F})"' 2>&1)
-check_found 'restore' 'configs' '1000:10001 640 koitohan-smoke' "${OUT}"
 
 # The other host of a pair is set: openldap is made again with it, and
 # trusts its CA as well as its own. The directory has the mark, so this

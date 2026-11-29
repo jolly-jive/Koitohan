@@ -2,7 +2,7 @@
 
 [日本語](backup.ja.md)
 
-`bin/backup.sh` puts what Koitohan cannot make again into one archive: the settings, the keys, the LDAP directory of OpenLDAP, and the configurations the devices have uploaded. With the archive and the repository, you can rebuild Koitohan on a new host, for example after the storage of the Raspberry Pi has failed.
+`bin/backup.sh` puts what Koitohan cannot make again into one archive: the settings, the keys and the LDAP directory of OpenLDAP. With the archive and the repository, you can rebuild Koitohan on a new host, for example after the storage of the Raspberry Pi has failed.
 
 ## What a backup holds
 
@@ -12,13 +12,13 @@
 | `freeradius/config/clients.conf`     | The RADIUS clients and their shared secrets                                               |
 | `openssh/hostkeys/`                  | The host keys of the OpenSSH container                                                    |
 | `ldap/config.ldif`, `ldap/data.ldif` | The configuration and the contents of the LDAP directory (users, roles, passwords, locks) |
-| `tftp-configs.tar`                   | The files in `tftpd-hpa/tftpboot/configs/`, with their owners and modes                   |
 | `koitohan-backup.txt`                | When and on which host the backup was taken, and the commit of the repository             |
 
 These are left out:
 
 - **The logs** (`syslog-ng/log/`, `freeradius/log/`, `tftpd-hpa/log/`). Koitohan is meant to run as a redundant pair, and the devices send their logs to both servers. The logs of a lost server are on the other one.
 - **`tftpd-hpa/tftpboot/firmware/`**. Firmware can be downloaded again from the vendors.
+- **`tftpd-hpa/tftpboot/configs/`**. It is where the devices and Koitohan pass configurations to each other, not where they are kept, and anyone who can reach TFTP can read it ([TFTP](tftp.md)). Keep the configurations you need somewhere else. As a result, the archive holds no configuration of a device, nor the secrets in them.
 - **What `make` makes again**: the certificates in `CA/`, the LDIF files, the FreeRADIUS LDAP config, the device networks of syslog-ng and the logrotate config. The certificates are used only between the containers of the stack, so a new CA affects nothing outside.
 - **The steps done with `sudo`** on the Docker host, such as the image file of `configs/` and `/etc/fstab`. Do them again on a new host.
 
@@ -100,13 +100,7 @@ Run these in the directory of the repository, as the user who will run the stack
    make up
    ```
 
-5. Put back the files in `configs/`. They go in through the tftpd-hpa container, which keeps their owners.
-
-   ```sh
-   tar -x -O -z -f <archive> tftp-configs.tar | docker compose exec -T tftpd-hpa tar -x -f - -C /tftpboot
-   ```
-
-6. Check that a device can log in over RADIUS and that a user can log in over SSH. The host keys are the same as before, so the clients of the users show no warning.
+5. Check that a device can log in over RADIUS and that a user can log in over SSH. The host keys are the same as before, so the clients of the users show no warning.
 
 If you checked out an older commit in step 1, go back to the branch you follow with `git switch main`, and apply the changes since then as you would on a running Koitohan.
 
@@ -158,17 +152,10 @@ In a [redundant pair](pair.md), restore one host only, either of them. The other
 
 5. Check with `bin/check_services.sh` on both hosts: `OK pair: the same ... entries as the other host`.
 
-## Restoring `configs/` only
-
-```sh
-tar -x -O -z -f <archive> tftp-configs.tar | docker compose exec -T tftpd-hpa tar -x -f - -C /tftpboot
-```
-
-A file of the same name in `configs/` is overwritten. Files that are not in the backup stay.
-
 ## Things to know
 
 - A restore brings back the LDAP directory as it was at the backup. Users added or deleted, roles changed and passwords changed after that are lost, and the locks are as they were then. Tell the users who changed their password since the backup that the old one is back.
 - `make up` reads the users again, so SSH logins follow the restored LDAP directory without `koitohan-update-users`.
 - `bin/restore_ldap.sh` brings back the configuration of the LDAP directory (`cn=config`) from the backup as well, including the password policy and the access control.
+- An archive of an earlier version holds `tftp-configs.tar` as well, the files in `configs/` then. None of the steps here put it back. To see what is in it: `tar -x -O -z -f <archive> tftp-configs.tar | tar -t -v -f -`.
 - The archive lists files only, with no entries for the directories of the file system, so unpacking it does not change the mode of any directory in the repository.
