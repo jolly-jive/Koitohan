@@ -68,14 +68,31 @@ TFTP_MAX_BYTES=65536
 export TFTP_UPLOAD_MAX_BYTES="${TFTP_MAX_BYTES}"
 WAIT_TRIES=40
 
+# The anonymous volumes that the test made and that are still there
+# after down -v. A container made again (--force-recreate) takes over
+# the anonymous volume of the one before, and neither down -v nor rm -v
+# removes a volume taken over. Only dangling volumes with the name of an
+# anonymous one (64 hex digits; older compose did not label them) that
+# were not there when the test began.
+function remove_test_volumes() {
+  local VOLUME
+
+  for VOLUME in $(docker volume ls -q --filter dangling=true); do
+    [[ ${VOLUME} =~ ^[0-9a-f]{64}$ ]] || continue
+    grep -q -x -F -- "${VOLUME}" <<< "${VOLUMES_BEFORE}" && continue
+    docker volume rm "${VOLUME}" > /dev/null 2>&1
+  done
+}
+
 function cleanup() {
   rm -f "${ASKPASS}"
-  docker rm -f "${EGRESS_NAME}" > /dev/null 2>&1
+  docker rm -f -v "${EGRESS_NAME}" > /dev/null 2>&1
   # --profile on the command line replaces COMPOSE_PROFILES, so ntp is named again
   if [[ -n "${KEEP}" ]]; then
     echo "test stack left up: ${COMPOSE[*]} --profile pair --profile ntp down -v && rm -rf tests/generated"
   else
     "${COMPOSE[@]}" --profile pair --profile ntp down -v > /dev/null 2>&1
+    remove_test_volumes
     rm -rf "${KOITOHAN_GENERATED_ROOT}"
   fi
 }
@@ -561,7 +578,7 @@ function check_bad_value() {
   OUT=$(timeout 30 "${COMPOSE[@]}" run --rm --no-deps -T --name "${NAME}" \
           -e "${VARIABLE}=${VALUE}" "${SERVICE}" 2>&1 < /dev/null)
   RC=$?
-  docker rm -f "${NAME}" > /dev/null 2>&1
+  docker rm -f -v "${NAME}" > /dev/null 2>&1
   if [[ ${RC} -eq 0 || ${RC} -eq 124 ]]; then
     WHY='expected the container to stop'
   elif ! grep -q -F -- "${EXPECT}" <<< "${OUT}"; then
@@ -996,7 +1013,7 @@ function check_ldap_networks() {
   else
     NETWORK=$(docker inspect -f '{{range $name, $_ := .NetworkSettings.Networks}}{{$name}} {{end}}' \
       "$("${COMPOSE[@]}" ps -q freeradius)" 2> /dev/null | cut -d ' ' -f 1)
-    docker rm -f "${NAME}" > /dev/null 2>&1
+    docker rm -f -v "${NAME}" > /dev/null 2>&1
     docker run -d --rm --name "${NAME}" --network "${NETWORK}" --cap-add NET_ADMIN \
       --ulimit nofile=1024 -e "OPENLDAP_ALLOWED_NETWORKS=${VALUE}" -e LDAP_DOMAIN=example.com \
       --entrypoint sh koitohan/openldap -c '/entrypoint.sh; sleep 60' > /dev/null 2>&1
@@ -1020,7 +1037,7 @@ function check_ldap_networks() {
   # so the two are compared as the addresses they cover
   [[ -n "${GOT}" && "$(address_ranges <<< "${GOT}")" == "$(address_ranges <<< "${WANT}")" ]] \
     || WHY="expected ${WANT}, got ${GOT:-no rule}"
-  [[ -n "${VALUE}" ]] && docker rm -f "${NAME}" > /dev/null 2>&1
+  [[ -n "${VALUE}" ]] && docker rm -f -v "${NAME}" > /dev/null 2>&1
   local WHO=running
   [[ -n "${VALUE}" ]] && WHO=value
   report 'ldap networks' "${WHO}" "${GOT}" "${WHY}" "${OUT}"
@@ -1214,6 +1231,8 @@ ASKPASS=$(mktemp)
 printf '#!/bin/sh\necho "${SSH_TEST_PASS}"\n' > "${ASKPASS}"
 chmod 700 "${ASKPASS}"
 
+# the volumes there before the test, which the cleanup leaves alone
+VOLUMES_BEFORE=$(docker volume ls -q)
 trap cleanup EXIT
 
 # The same scripts as make runs, on certificates of the test's own
