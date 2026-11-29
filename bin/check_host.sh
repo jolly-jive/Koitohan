@@ -2,9 +2,10 @@
 #
 # Checks the state of the Docker host that make does not make: the
 # steps done by hand, mostly with sudo, in the quick start of the
-# README and in docs/tftp.md, docs/logs.md and docs/ssh.md, the sync of
-# the host clock, and an LDAP server left by the slapd package that
-# earlier versions needed.
+# README and in docs/tftp.md, docs/logs.md and docs/ssh.md, the disks
+# of the data and the order of their mounts and Docker (section 9.1 of
+# the basic design), the sync of the host clock, and an LDAP server left
+# by the slapd package that earlier versions needed.
 #
 #   check_host.sh
 #
@@ -35,9 +36,32 @@ ADMIN_GID=10001
 FREERADIUS_LOG=freeradius/log
 FIRMWARE_DIR=tftpd-hpa/tftpboot/firmware
 CONFIGS_DIR=tftpd-hpa/tftpboot/configs
+# planned, and not there yet: skipped while it is missing
+INCOMING_DIR=tftpd-hpa/tftpboot/incoming
 SYSLOG_HOSTS_DIR=syslog-ng/log/Hosts
 LOGROTATE_CONF=logrotate/koitohan
 LOGROTATE_INSTALLED=/etc/logrotate.d/koitohan
+
+# The layout of section 9.1 of the basic design: what goes to the NVMe,
+# relative to the repository or absolute
+STORAGE_PATHS=(
+  /var/lib/docker /var/log
+  openldap/data openldap/config
+  syslog-ng/log freeradius/log tftpd-hpa/log
+  "${CONFIGS_DIR}" "${INCOMING_DIR}" "${FIRMWARE_DIR}"
+  /var/backups/koitohan
+)
+# Where a lost mount lets the stack start on the directory under it:
+# OpenLDAP seeds an empty LDAP directory, and the writes go to the
+# disk below. Neither configs/ (owned by root under the mount, so the
+# uploads fail), nor /var/log, nor the backups.
+MOUNT_ORDER_PATHS=(
+  openldap/data openldap/config
+  syslog-ng/log freeradius/log tftpd-hpa/log
+  "${FIRMWARE_DIR}" "${INCOMING_DIR}"
+  /var/lib/docker
+)
+STORAGE_DOC='section 9.1 of the basic design (docs/design/09-resources.md)'
 
 FAILED=0
 
@@ -65,14 +89,39 @@ function check_tftp_dir() {
   fi
 }
 
+function absolute_path() {
+  if [[ "${1}" == /* ]]; then
+    echo "${1}"
+  else
+    echo "${ROOT_DIR}/${1}"
+  fi
+}
+
+# the device of what is mounted on a path, or of the filesystem a path
+# is on (-T); a bind mount shows as DEVICE[/directory]
+function device_of() {
+  local SOURCE
+  SOURCE=$(findmnt -n -o SOURCE "$@" 2> /dev/null | tail -n 1)
+  echo "${SOURCE%%\[*}"
+}
+
+# whether a block device sits on a disk whose name starts with PREFIX,
+# through partitions, LVM or anything else lsblk knows of
+function on_disk() {
+  local DEVICE=${1} PREFIX=${2}
+  [[ "${DEVICE}" == /dev/* ]] || return 1
+  grep -q "^${PREFIX}" <<< "$(lsblk -n -r -s -o NAME "${DEVICE}" 2> /dev/null)"
+}
+
 ### freeradius/log/
 # FreeRADIUS writes the detail logs after it drops to uid 101. Without
 # the chown, it rejects every login.
 if [[ ! -d "${FREERADIUS_LOG}" ]]; then
   ng "${FREERADIUS_LOG}: missing" "mkdir ${FREERADIUS_LOG} && sudo chown -R ${FREERAD_UID}:${FREERAD_UID} ${FREERADIUS_LOG}"
 else
-  # -maxdepth 1: radacct/ is closed to this user
-  NOT_OWNED=$(find "${FREERADIUS_LOG}" -maxdepth 1 ! -name .gitkeep \( ! -uid ${FREERAD_UID} -o ! -gid ${FREERAD_UID} \) 2> /dev/null)
+  # -maxdepth 1: radacct/ is closed to this user. lost+found is there
+  # when a filesystem of its own is mounted (section 9.1 of the design).
+  NOT_OWNED=$(find "${FREERADIUS_LOG}" -maxdepth 1 ! -name .gitkeep ! -name lost+found \( ! -uid ${FREERAD_UID} -o ! -gid ${FREERAD_UID} \) 2> /dev/null)
   if [[ -z "${NOT_OWNED}" ]]; then
     ok "${FREERADIUS_LOG}: owned by ${FREERAD_UID}:${FREERAD_UID}"
   else
@@ -85,26 +134,29 @@ fi
 check_tftp_dir "${FIRMWARE_DIR}" 'the quick start in README.md'
 check_tftp_dir "${CONFIGS_DIR}" 'docs/tftp.md'
 
-# The image file bounds what uploads can use. Strongly recommended, not
-# required, hence WARN.
-CONFIGS_MOUNT=$(findmnt -n -o SOURCE,OPTIONS -M "${CONFIGS_DIR}" 2> /dev/null)
+# A filesystem of its own, the image file of docs/tftp.md or a logical
+# volume of section 9.1 of the design, bounds what uploads can use. A
+# directory of another filesystem bound there does not. Strongly
+# recommended, not required, hence WARN.
+CONFIGS_MOUNT=$(findmnt -n -o SOURCE,FSROOT,OPTIONS -M "${CONFIGS_DIR}" 2> /dev/null | tail -n 1)
 if [[ -z "${CONFIGS_MOUNT}" ]]; then
   warn "${CONFIGS_DIR}: nothing is mounted. Uploads have no space limit." \
     "See \"Limit the space uploads can use\" in docs/tftp.md."
 else
-  read -r SOURCE OPTIONS <<< "${CONFIGS_MOUNT}"
+  read -r SOURCE FSROOT OPTIONS <<< "${CONFIGS_MOUNT}"
+  SOURCE=${SOURCE%%\[*}
   MISSING_OPTIONS=()
   for OPTION in nodev nosuid noexec; do
     [[ ",${OPTIONS}," == *",${OPTION},"* ]] || MISSING_OPTIONS+=("${OPTION}")
   done
-  if [[ "${SOURCE}" != /dev/loop* ]]; then
-    warn "${CONFIGS_DIR}: ${SOURCE} is mounted, not an image file" \
+  if [[ "${FSROOT}" != / ]]; then
+    warn "${CONFIGS_DIR}: ${FSROOT} of ${SOURCE} is bound there, not a filesystem of its own. Uploads share its space." \
       "See \"Limit the space uploads can use\" in docs/tftp.md."
   elif [[ ${#MISSING_OPTIONS[@]} -gt 0 ]]; then
     warn "${CONFIGS_DIR}: mounted without ${MISSING_OPTIONS[*]}" \
       "See \"Limit the space uploads can use\" in docs/tftp.md."
   else
-    ok "${CONFIGS_DIR}: an image file is mounted (${SOURCE})"
+    ok "${CONFIGS_DIR}: a filesystem of its own is mounted (${SOURCE})"
   fi
 fi
 
@@ -132,9 +184,9 @@ if [[ -n "${CONFIGS_MOUNT}" ]]; then
     MOUNTINFO=$(docker compose exec -T ${SERVICE} cat /proc/self/mountinfo 2> /dev/null)
     CONTAINER_DEVICE=$(awk '$5 == "/tftpboot/configs" { print $3 }' <<< "${MOUNTINFO}")
     if [[ "${CONTAINER_DEVICE}" == "${HOST_DEVICE}" ]]; then
-      ok "${SERVICE}: sees the image file on /tftpboot/configs"
+      ok "${SERVICE}: sees the mount on /tftpboot/configs"
     else
-      warn "${SERVICE}: does not see the image file on /tftpboot/configs" \
+      warn "${SERVICE}: does not see the mount on /tftpboot/configs" \
         "docker compose restart ${SERVICE}"
     fi
   done
@@ -186,7 +238,9 @@ fi
 ### sources of the bind mounts
 # Docker creates a missing source as an empty directory owned by root,
 # also where a file belongs. configs/ is checked above: when nothing is
-# mounted, it is meant to be owned by root.
+# mounted, it is meant to be owned by root. A mount point was not made
+# by Docker: a new filesystem is empty and owned by root until the
+# stack or the steps of the design give it an owner.
 SOURCES=$(docker compose config 2> /dev/null | sed -n 's|^ *source: \(/.*\)$|\1|p' | sort -u)
 if [[ -z "${SOURCES}" ]]; then
   ng "bind mounts: docker compose config failed" "docker compose config"
@@ -194,6 +248,7 @@ else
   BAD_SOURCES=()
   while read -r SOURCE; do
     [[ "${SOURCE}" == "${ROOT_DIR}/${CONFIGS_DIR}" ]] && continue
+    findmnt -M "${SOURCE}" > /dev/null 2>&1 && continue
     if [[ ! -e "${SOURCE}" ]]; then
       BAD_SOURCES+=("${SOURCE#${ROOT_DIR}/} (missing)")
     elif [[ -d "${SOURCE}" && $(stat -c '%u' "${SOURCE}") == 0 && -r "${SOURCE}" && -z "$(ls -A "${SOURCE}")" ]]; then
@@ -205,6 +260,78 @@ else
   else
     ng 'bind mounts: sources that make did not make' "${BAD_SOURCES[@]}" \
       'Remove an empty directory owned by root with sudo rmdir, then run make.'
+  fi
+fi
+
+### the NVMe (section 9.1 of the basic design)
+# Only when the repository is on the SD card: the logs and the LDAP
+# directory write to it every day, and wear it. Elsewhere, nothing is
+# printed. Data on the SD card is not broken, hence WARN.
+REPO_DEVICE=$(device_of -T "${ROOT_DIR}")
+if on_disk "${REPO_DEVICE}" mmcblk; then
+  if ! compgen -G '/sys/block/nvme*' > /dev/null; then
+    warn 'storage: the repository is on the SD card, and this host has no NVMe' \
+      'The logs and the LDAP directory write to the SD card every day, which wears it.' \
+      "See ${STORAGE_DOC}."
+  else
+    ON_NVME=()
+    NOT_ON_NVME=()
+    for STORAGE_PATH in "${STORAGE_PATHS[@]}"; do
+      [[ "${STORAGE_PATH}" == "${INCOMING_DIR}" && ! -e "${STORAGE_PATH}" ]] && continue
+      if on_disk "$(device_of -M "$(absolute_path "${STORAGE_PATH}")")" nvme; then
+        ON_NVME+=("${STORAGE_PATH}")
+      else
+        NOT_ON_NVME+=("${STORAGE_PATH}")
+      fi
+    done
+    if [[ ${#ON_NVME[@]} -eq 0 ]]; then
+      warn 'storage: the repository is on the SD card, and nothing on the NVMe is mounted for the data' \
+        "Make the logical volumes of ${STORAGE_DOC}, and mount them on:" \
+        "${NOT_ON_NVME[@]}"
+    elif [[ ${#NOT_ON_NVME[@]} -gt 0 ]]; then
+      warn 'storage: some of the data is not on the NVMe. Nothing from the NVMe is mounted on:' \
+        "${NOT_ON_NVME[@]}" \
+        "See ${STORAGE_DOC}."
+    else
+      ok 'storage: the data is on the NVMe'
+    fi
+  fi
+fi
+
+### the mounts and docker.service
+# Whatever the disks: when one of these paths is a mount point, Docker
+# has to wait for it. Without RequiresMountsFor=, the containers can
+# start on the directory under it when the host boots, and OpenLDAP
+# seeds an empty LDAP directory there. Nothing is printed when none of
+# them is a mount point.
+MOUNTED=()
+for MOUNT_PATH in "${MOUNT_ORDER_PATHS[@]}"; do
+  MOUNT_PATH=$(absolute_path "${MOUNT_PATH}")
+  findmnt -M "${MOUNT_PATH}" > /dev/null 2>&1 && MOUNTED+=("${MOUNT_PATH}")
+done
+if [[ ${#MOUNTED[@]} -gt 0 ]]; then
+  DOCKER_UNIT=$(systemctl show -p LoadState -p RequiresMountsFor docker.service 2> /dev/null)
+  if [[ -z "${DOCKER_UNIT}" ]]; then
+    warn 'docker.service: systemctl failed, so the order of the mounts and Docker is not checked' \
+      "Make sure that Docker starts after the mounts on: ${MOUNTED[*]}"
+  elif [[ "${DOCKER_UNIT}" == *LoadState=not-found* ]]; then
+    warn 'docker.service: no such unit, so the order of the mounts and Docker is not checked' \
+      "Make sure that Docker starts after the mounts on: ${MOUNTED[*]}"
+  else
+    REQUIRED=$(sed -n 's/^RequiresMountsFor=//p' <<< "${DOCKER_UNIT}")
+    NOT_REQUIRED=()
+    for MOUNT_PATH in "${MOUNTED[@]}"; do
+      [[ " ${REQUIRED} " == *" ${MOUNT_PATH} "* ]] || NOT_REQUIRED+=("${MOUNT_PATH}")
+    done
+    if [[ ${#NOT_REQUIRED[@]} -eq 0 ]]; then
+      ok "docker.service: waits for the mounts on ${#MOUNTED[@]} paths"
+    else
+      ng 'docker.service: does not wait for the mounts on:' "${NOT_REQUIRED[@]}" \
+        'sudo systemctl edit docker.service, and add these lines:' \
+        '[Unit]' \
+        "RequiresMountsFor=${MOUNTED[*]}" \
+        "See ${STORAGE_DOC}."
+    fi
   fi
 fi
 
