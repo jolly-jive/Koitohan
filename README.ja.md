@@ -187,12 +187,13 @@ TFTP には認証も暗号化もありません。69/udp に到達できる相�
 こいとはん管理者向け:
 
 - [設定](docs/configuration.ja.md): `.env`、機器のネットワーク、時刻の配布、RADIUS クライアント、ユーザーとロール、パスワード
-- [TFTP](docs/tftp.ja.md): ファームウェアの配布とコンフィグのバックアップ、アップロードの上限
+- [TFTP](docs/tftp.ja.md): ファームウェアの配布とコンフィグのやり取り、アップロードの上限
 - [OpenSSH のコンテナ](docs/ssh.ja.md): 利用者作業用コンテナの目的、パスワードの規則、接続元
 - [ログ](docs/logs.ja.md): ログの置き場所とローテーション
 - [バックアップと復元](docs/backup.ja.md): バックアップに入るもの、毎日の実行、新しいホストへの復元
 - [稼働の確認](docs/monitoring.ja.md): サービスが動いているかの確認と、その定期実行(推奨)
 - [冗長構成](docs/pair.ja.md): LDAP ディレクトリを共有する2台、組み方、決まり、食い違ったとき
+- [データを NVMe に置く](docs/storage.ja.md): データは NVMe に、システムは SD カードに。稼働中の Koitohan の移し方
 - [機器の設定例](docs/devices/README.md)(英語): ネットワーク機器側の設定。コントリビュータの提供
 - [基本設計書](docs/basic-design.md)
 

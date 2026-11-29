@@ -61,7 +61,7 @@ MOUNT_ORDER_PATHS=(
   "${FIRMWARE_DIR}" "${INCOMING_DIR}"
   /var/lib/docker
 )
-STORAGE_DOC='section 9.1 of the basic design (docs/design/09-resources.md)'
+STORAGE_DOC='docs/storage.md'
 
 FAILED=0
 
@@ -296,6 +296,20 @@ if on_disk "${REPO_DEVICE}" mmcblk; then
       ok 'storage: the data is on the NVMe'
     fi
   fi
+fi
+
+### lines of /etc/fstab for the same mount point
+# systemd makes one unit for each mount point, from the first line, and
+# drops the others with a word in the journal only. A line left behind,
+# such as that of configs.img after the move of docs/storage.md, keeps
+# the old filesystem mounted in place of the new one.
+DUPLICATE_TARGETS=$(findmnt --fstab -n -o TARGET 2> /dev/null | sort | uniq -d)
+if [[ -n "${DUPLICATE_TARGETS}" ]]; then
+  while read -r TARGET; do
+    FIRST=$(findmnt --fstab -n -o SOURCE -M "${TARGET}" 2> /dev/null | head -n 1)
+    warn "/etc/fstab: more than one line for ${TARGET}. systemd mounts only the first one, ${FIRST}." \
+      'Remove the lines that are not wanted (sudoedit /etc/fstab), then: sudo systemctl daemon-reload'
+  done <<< "${DUPLICATE_TARGETS}"
 fi
 
 ### the mounts and docker.service

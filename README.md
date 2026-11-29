@@ -187,12 +187,13 @@ For the users, who log in to the devices:
 For the Koitohan administrators:
 
 - [Configuration](docs/configuration.md): `.env`, device networks, serving the time, RADIUS clients, users and roles, passwords
-- [TFTP](docs/tftp.md): handing out firmware and backing up configs, limits on uploads
+- [TFTP](docs/tftp.md): handing out firmware and passing configurations, limits on uploads
 - [The OpenSSH container](docs/ssh.md): what the container for the users is for, password rules, sources
 - [Logs](docs/logs.md): where the logs are and how they rotate
 - [Backup and restore](docs/backup.md): what a backup holds, running it every day, restoring onto a new host
 - [Checking the services](docs/monitoring.md): checking that the services work, and doing it on a schedule (recommended)
 - [Redundant pair](docs/pair.md): two hosts that share the LDAP directory, setting them up, rules, when they differ
+- [Data on the NVMe](docs/storage.md): the data on the NVMe and the system on the SD card, moving a running Koitohan
 - [Device configuration examples](docs/devices/README.md): settings on the network devices, sent by contributors
 - [Basic design](docs/basic-design.md) (Japanese)
 

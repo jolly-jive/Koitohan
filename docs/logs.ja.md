@@ -67,3 +67,5 @@ Docker の既定のドライバ(`json-file`)は、上限を指定しないかぎ
 ```
 
 `journald` のほか、`local`(既定でローテーションします)や、`json-file` に `max-size` と `max-file` を指定する方法があります。変更は、Docker を再起動したあとに作られたコンテナから効きます。
+
+Raspberry Pi OS は、SD カードを守るため、ジャーナルをメモリに置きます(`Storage=volatile`)。そのため `journald` では、ホストを再起動するとコンテナのログが消えます。残すには、「データを NVMe に置く」の「[ジャーナルを残す](storage.ja.md#ジャーナルを残す)」を参照してください。SD カードの上では、SD カードへの書き込みが増えます。

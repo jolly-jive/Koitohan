@@ -1,0 +1,222 @@
+# データを NVMe に置く
+
+[English](storage.md)
+
+NVMe のある Raspberry Pi では、データを NVMe に、システムを SD カードに置けます。ログと LDAP ディレクトリは毎日書き込まれ、SD カードは書き込みで劣化します。データが NVMe にあれば、SD カードが壊れたときも、OS の版を上げるときも、SD カードを替えるだけで済み、データは残ります。
+
+これは Docker ホストの側の選択肢です。Koitohan の本体は、NVMe も LVM も必要としません。データはリポジトリの中のいまのパスに置いたまま、それぞれに LVM の論理ボリュームをマウントします。`compose.yaml` もスクリプトも、データがどのディスクにあるかを知りません。SD カードを使わないサーバーでは、ここの作業は要りません。設計は「[基本設計書](design/09-resources.md)」の 9.1 節にあります。
+
+リポジトリが SD カードの上にあり、データが NVMe にないあいだは、`make host_check` が `WARN storage:` の行を出します。
+
+## レイアウト
+
+NVMe の全体を LVM の1つの物理ボリュームにし、ボリュームグループを1つ(`koitohan`)作ります。ディレクトリごとに論理ボリュームを分けるので、1つが溢れてもほかは止まりません。たとえば、ログで溢れても、LDAP ディレクトリには書き込めます。
+
+| 論理ボリューム | マウントポイント              | 大きさ |
+| -------------- | ----------------------------- | -----: |
+| `docker`       | `/var/lib/docker`             |    16G |
+| `varlog`       | `/var/log`                    |     4G |
+| `ldap-data`    | `openldap/data`               |     2G |
+| `ldap-config`  | `openldap/config`             |   256M |
+| `syslog`       | `syslog-ng/log`               |    28G |
+| `radius`       | `freeradius/log`              |     2G |
+| `tftplog`      | `tftpd-hpa/log`               |     1G |
+| `configs`      | `tftpd-hpa/tftpboot/configs`  |     1G |
+| `firmware`     | `tftpd-hpa/tftpboot/firmware` |     4G |
+| `backup`       | `/var/backups/koitohan`       |     2G |
+
+`/` で始まらないパスは、リポジトリ(`/srv/koitohan`)の中です。NVMe の残りはボリュームグループに余らせておき、足りなくなった論理ボリュームをあとで広げます(「[論理ボリュームを広げる](#論理ボリュームを広げる)」)。
+
+- 設定(`.env`、`clients.conf`、`openssh/hostkeys/`、`openldap/peer/`)と、`make` が作るもの(`CA/` など)は SD カードに残します。新しい SD カードにはないので、[バックアップ](backup.ja.md)を取ってください。
+- `/var` のうち NVMe に置くのは、`/var/lib/docker` と `/var/log` だけです。`/var/lib/dpkg` のパッケージのデータベースは、SD カードのシステムと対になっています。
+- `configs/` には、[TFTP](tftp.ja.md#アップロード先の容量を制限する強く推奨) のイメージファイルの代わりに、論理ボリュームをマウントします。アップロードの総量は、論理ボリュームの大きさで制限されます。
+- バックアップはリポジトリの外に置きます。リポジトリの `rm -rf` や `git clean -fdx` は、マウントポイントで止まらないので、バックアップを巻き込まないためです。NVMe も壊れることがあるので、ホストの外にも写しを置いてください。
+
+## 稼働中の Koitohan を NVMe に移す
+
+リポジトリのディレクトリで、スタックを動かすユーザーとして実行します。手順 3 から手順 8 までスタックが止まり、そのあいだ、機器にはローカルのアカウントでしかログインできません。新しいホストでも、クローンしたばかりのディレクトリに対して、同じ手順で行えます(手順 3 の `make down` は飛ばします)。
+
+1. LVM を入れ、論理ボリュームを作ります。**NVMe の中身はすべて消えます。** 先に `lsblk` で、`/dev/nvme0n1` が NVMe であることを確かめてください。
+
+   ```sh
+   sudo apt install lvm2
+   sudo wipefs -a /dev/nvme0n1p* /dev/nvme0n1   # パーティション、ディスクの順。パーティションがなければ前者は省く
+   sudo blockdev --rereadpt /dev/nvme0n1
+   sudo pvcreate /dev/nvme0n1
+   sudo vgcreate koitohan /dev/nvme0n1
+   sudo lvcreate -L 16G  -n docker      koitohan
+   sudo lvcreate -L 4G   -n varlog      koitohan
+   sudo lvcreate -L 2G   -n ldap-data   koitohan
+   sudo lvcreate -L 256M -n ldap-config koitohan
+   sudo lvcreate -L 28G  -n syslog      koitohan
+   sudo lvcreate -L 2G   -n radius      koitohan
+   sudo lvcreate -L 1G   -n tftplog     koitohan
+   sudo lvcreate -L 1G   -n configs     koitohan
+   sudo lvcreate -L 4G   -n firmware    koitohan
+   sudo lvcreate -L 2G   -n backup      koitohan
+   for LV in docker varlog ldap-data ldap-config syslog radius tftplog configs firmware backup; do
+     sudo mkfs.ext4 -q -L "${LV}" "/dev/koitohan/${LV}"
+   done
+   ```
+
+2. バックアップを取り、ホストの外に写します(「[バックアップと復元](backup.ja.md)」)。置き場所には、バックアップの論理ボリュームを使えます。
+
+   ```sh
+   sudo mkdir -p /var/backups/koitohan
+   sudo mount /dev/koitohan/backup /var/backups/koitohan
+   sudo rmdir /var/backups/koitohan/lost+found
+   sudo chown "$USER": /var/backups/koitohan
+   sudo chmod 700 /var/backups/koitohan
+   bin/backup.sh /var/backups/koitohan
+   ```
+
+3. 写すあいだに書き込まれないよう、スタックと Docker を止めます。
+
+   ```sh
+   make down
+   sudo systemctl stop docker.socket docker.service
+   ```
+
+4. 各ディレクトリを、対応する論理ボリュームに写します。`rsync -a` は、ファイルとディレクトリ自身の所有者とパーミッション(たとえば `firmware/` と `configs/` の `2770`)を保ち、git が追跡している `.gitkeep` も写します。`mkfs.ext4` が作る `lost+found` は消します。残すと、`make host_check` が所有者の違うファイルとして数えるためです。`configs/` は、いまマウントされているイメージファイルの中身を写します。
+
+   ```sh
+   sudo mkdir -p /mnt/koitohan
+   function copy_to() {
+     sudo mount "/dev/koitohan/$1" /mnt/koitohan \
+       && sudo rmdir /mnt/koitohan/lost+found \
+       && sudo rsync -aHAX --numeric-ids --exclude=/lost+found "$2/" /mnt/koitohan/
+     sudo umount /mnt/koitohan
+   }
+   copy_to ldap-data   openldap/data
+   copy_to ldap-config openldap/config
+   copy_to syslog      syslog-ng/log
+   copy_to radius      freeradius/log
+   copy_to tftplog     tftpd-hpa/log
+   copy_to configs     tftpd-hpa/tftpboot/configs
+   copy_to firmware    tftpd-hpa/tftpboot/firmware
+   copy_to docker      /var/lib/docker
+   copy_to varlog      /var/log
+   ```
+
+   `/var/lib/docker` は、写さずに空から始めても構いません(`copy_to` を飛ばします)。その場合は、次の `make up` で Docker がイメージをビルドし直し、取得し直します。`/var/log` は写してください。パッケージがインストールのときに中にディレクトリを作っていて、それを作り直すものはありません。
+
+5. 起動のときに論理ボリュームをマウントするようにします。まず、`/etc/fstab` の `configs.img` の行をコメントにします。**残さないでください。** `configs/` の行が2つあると、systemd は1つ目のイメージファイルをマウントし、論理ボリュームの行はジャーナルに一言残すだけで捨てます。`make host_check` が警告します。
+
+   ```sh
+   sudo sed -i '\|/tftpd-hpa/configs\.img |s|^|# |' /etc/fstab
+   grep configs /etc/fstab      # configs.img の行が "# " で始まっていること
+   ```
+
+   続いて、論理ボリュームの行を足します。
+
+   ```sh
+   R=$PWD
+   OPTS=noatime,nodev,nosuid,noexec,nofail,x-systemd.device-timeout=10s
+   sudo tee -a /etc/fstab > /dev/null <<EOF
+   # Koitohan on the NVMe (docs/storage.md)
+   /dev/koitohan/docker      /var/lib/docker              ext4 noatime,nofail,x-systemd.device-timeout=10s 0 2
+   /dev/koitohan/varlog      /var/log                     ext4 ${OPTS} 0 2
+   /dev/koitohan/ldap-data   ${R}/openldap/data           ext4 ${OPTS} 0 2
+   /dev/koitohan/ldap-config ${R}/openldap/config         ext4 ${OPTS} 0 2
+   /dev/koitohan/syslog      ${R}/syslog-ng/log           ext4 ${OPTS} 0 2
+   /dev/koitohan/radius      ${R}/freeradius/log          ext4 ${OPTS} 0 2
+   /dev/koitohan/tftplog     ${R}/tftpd-hpa/log           ext4 ${OPTS} 0 2
+   /dev/koitohan/configs     ${R}/tftpd-hpa/tftpboot/configs  ext4 ${OPTS} 0 2
+   /dev/koitohan/firmware    ${R}/tftpd-hpa/tftpboot/firmware ext4 ${OPTS} 0 2
+   /dev/koitohan/backup      /var/backups/koitohan        ext4 ${OPTS} 0 2
+   EOF
+   ```
+
+   `nofail` があるので、NVMe が壊れても OS は起動し、SSH でログインして直せます。`/var/lib/docker` には `noexec` を付けません。コンテナはそこからプログラムを実行します。
+
+6. Docker が、マウントを待ってから起動するようにします。これがないと、NVMe のマウントより先に Docker が起動することがあり、コンテナはマウントポイントの下の空のディレクトリを使い始めます。OpenLDAP は空の LDAP ディレクトリを新しく作り、すべてのログインが拒否されます。
+
+   ```sh
+   R=$PWD
+   sudo mkdir -p /etc/systemd/system/docker.service.d
+   sudo tee /etc/systemd/system/docker.service.d/koitohan-mounts.conf > /dev/null <<EOF
+   [Unit]
+   RequiresMountsFor=/var/lib/docker ${R}/openldap/data ${R}/openldap/config ${R}/syslog-ng/log ${R}/freeradius/log ${R}/tftpd-hpa/log ${R}/tftpd-hpa/tftpboot/firmware
+   EOF
+   sudo systemctl daemon-reload
+   ```
+
+   どれかがマウントされていなければ、Docker は起動しません。それが狙いです。起動しないスタックには気づけますが、空のディレクトリの上で動くスタックには気づけません。
+
+7. 再起動します。`/var/log` も含めてすべてがマウントされ、起動のときの順序が働くことも確かめられます。
+
+   ```sh
+   sudo reboot
+   ```
+
+8. 確かめてから、スタックを起動します。
+
+   ```sh
+   findmnt -n -o TARGET,SOURCE | grep koitohan
+   make host_check      # "OK storage: the data is on the NVMe" と "OK docker.service: waits for the mounts on 7 paths"
+   make up
+   bin/check_services.sh
+   ```
+
+   機器から RADIUS でログインできること、機器のログが `syslog-ng/log/Hosts/` に届くことも確かめてください。
+
+### 移したあと
+
+以前の中身は、SD カードの上、マウントポイントの下に残っています。問題がないと確信できるまで残しておき、そのあとで消して SD カードを空けます。`/` を bind マウントすると、上にマウントされたものを除いた、下のディレクトリが見えます。
+
+```sh
+sudo mkdir -p /mnt/sd
+sudo mount --bind / /mnt/sd
+ls -la /mnt/sd/srv/koitohan/openldap/data    # 以前の中身
+```
+
+手順 4 のディレクトリの下を、それぞれ `sudo find /mnt/sd<パス> -mindepth 1 -delete` で消します。ただし、2つは残します。`tftpd-hpa/tftpboot/configs` は、root の所有の空のディレクトリのままにします([TFTP](tftp.ja.md#アップロード先の容量を制限する強く推奨))。`/var/log` はそのままにします。NVMe がないときにホストが使い、新しい NVMe に写す元にもなります。消す前に、パスを1つずつ確かめてください。最後に `sudo umount /mnt/sd` し、イメージファイルを消します(`sudo rm tftpd-hpa/configs.img`)。
+
+ディレクトリ自体は残してください。マウントポイントです。
+
+### ジャーナルを残す
+
+Raspberry Pi OS は、SD カードを守るため、systemd のジャーナルをメモリに置きます(`/usr/lib/systemd/journald.conf.d/40-rpi-volatile-storage.conf` の `Storage=volatile`)。ホストを再起動すると消え、Docker がコンテナのログをジャーナルに送っていれば、それも消えます(「[ログ](logs.ja.md#コンテナの標準出力)」)。`/var/log` が NVMe にあるなら、ファイルに残します。`40-` より後ろに並ぶ名前の設定が優先されます。
+
+```sh
+sudo mkdir -p /etc/systemd/journald.conf.d
+printf '[Journal]\nStorage=persistent\n' | sudo tee /etc/systemd/journald.conf.d/50-koitohan-persistent.conf
+sudo systemctl restart systemd-journald
+sudo journalctl --flush
+journalctl --disk-usage
+```
+
+journald は、ファイルシステムの 10%(`varlog` なら約 400M)に収まるよう、古いものから消します。NVMe がないあいだは、`/var/log` が SD カードの上のディレクトリになり、ジャーナルもそこに書かれます。
+
+## 論理ボリュームを広げる
+
+各論理ボリュームの使用量は `df -h` で、ボリュームグループの残りは `sudo vgs koitohan` でわかります。論理ボリュームは、マウントしたまま広げられます。
+
+```sh
+sudo lvextend -r -L +8G koitohan/syslog
+```
+
+`-r` を付けると、ファイルシステムも一緒に広がります。
+
+## NVMe がマウントされていないとき
+
+NVMe が壊れたときや、論理ボリュームがマウントされていないときは、Docker が起動しません。待っているマウントは `systemctl status docker` でわかります。このとき `/var/log` は SD カードの上のディレクトリなので、その起動のジャーナルはそこにあります。
+
+- マウントできない論理ボリューム: `sudo journalctl -b -u '*.mount'` と `sudo fsck /dev/koitohan/<論理ボリューム>`。
+- 新しい NVMe: 論理ボリュームを作り(手順 1)、マウントします(`sudo mount -a`。手順 5 の行と手順 6 の設定は残っています)。`/var/log` は、SD カードの下のものを写します(「[移したあと](#移したあと)」。`/var/lib/docker` は空から始められます)。そのあと、手順 4 の写しなら保たれたはずのものを、リポジトリのディレクトリに与えます。
+
+  ```sh
+  for DIR in openldap/data openldap/config syslog-ng/log freeradius/log tftpd-hpa/log tftpd-hpa/tftpboot/configs tftpd-hpa/tftpboot/firmware /var/backups/koitohan; do
+    sudo rmdir "${DIR}/lost+found"
+  done
+  sudo touch openldap/config/.gitkeep syslog-ng/log/.gitkeep freeradius/log/.gitkeep tftpd-hpa/log/.gitkeep tftpd-hpa/tftpboot/firmware/.gitkeep
+  sudo chown "$USER": syslog-ng/log tftpd-hpa/log /var/backups/koitohan
+  sudo chmod 700 /var/backups/koitohan
+  sudo chown -R 101:101 freeradius/log
+  sudo chown 1000:10001 tftpd-hpa/tftpboot/configs tftpd-hpa/tftpboot/firmware
+  sudo chmod 2770 tftpd-hpa/tftpboot/configs tftpd-hpa/tftpboot/firmware
+  ```
+
+  OpenLDAP のディレクトリの所有者は、OpenLDAP が起動のときに整えます。`make host_check` で確かめ、ホストの外のバックアップから LDAP ディレクトリを戻し(「[バックアップと復元](backup.ja.md#ldap-ディレクトリだけを復元する)」)、ファームウェアを置き直します。
+
+論理ボリュームが欠けたまま、スタックを起動しないでください。OpenLDAP が SD カードの上に空の LDAP ディレクトリを作ります。
