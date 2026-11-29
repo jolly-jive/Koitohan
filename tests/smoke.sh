@@ -11,7 +11,7 @@
 # outside the networks of the devices, that tftpd-hpa records a transfer
 # in a file, and that chrony stops serving over its limit, then
 # logs in over ssh as each role and checks where the users can connect
-# to from there, then manages a user
+# to from there, then manages and lists the users
 # with bin/manage_users.sh, then runs into the password policy of
 # OpenLDAP, then sees that FreeRADIUS and OpenSSH bound with their
 # certificates and that the administrators of OpenLDAP have no password,
@@ -450,6 +450,21 @@ function check_users() {
         bin/manage_users.sh "$@" 2>&1 <<< "${INPUT}")
   grep -q -F -- "${EXPECT}" <<< "${OUT}" || WHY="expected ${EXPECT}"
   report "${NAME}" "${2}" "${EXPECT}" "${WHY}" "${OUT}"
+}
+
+# The line of USER in "bin/manage_users.sh list" on the test stack, with
+# the spaces squeezed. EXPECT is a regular expression of bash for it.
+function check_list() {
+  local NAME=${1}
+  local USER=${2}
+  local EXPECT=${3}
+  local OUT LINE WHY=''
+
+  OUT=$(COMPOSE_PROJECT_NAME=koitohan-test COMPOSE_FILE=compose.yaml:tests/compose.test.yaml \
+        bin/manage_users.sh list 2>&1 < /dev/null)
+  LINE=$(awk -v user="${USER}" '$1 == user { $1 = $1; print }' <<< "${OUT}")
+  [[ "${LINE}" =~ ${EXPECT} ]] || WHY="expected ${EXPECT}"
+  report "${NAME}" "${USER}" "${LINE:-no line}" "${WHY}" "${OUT}"
 }
 
 # Runs COMMAND with sh in the openldap container, where SUFFIX is the
@@ -1676,6 +1691,12 @@ check_ssh 'two roles' smoke01 "${NEW_PASS}" 'refused' "touch /tftpboot/firmware/
 add_role_by_hand smoke01 readonly
 check 'three roles' 127.0.0.1 smoke01 "${NEW_PASS}" Accept 'AVPair = "shell:priv-lvl=1"'
 check_ssh 'three roles' smoke01 "${NEW_PASS}" 'koitohan readonly' 'id -Gn' < /dev/null
+# "list" shows the role that counts, and the others after it. A group
+# that is not a role (guest) counts for nothing.
+check_list 'users list' smoke01 '^smoke01 10004 readonly \(also operator,admin\) - [0-9]+ ARGON2 smoke01$'
+check_list 'users list' other03 '^other03 20003 operator - '
+check_list 'users list' other01 '^other01 20001 - - '
+check_list 'users list' norole01 '^norole01 10000 - - '
 
 # An ssh session of smoke01 that runs for a minute. A session that never
 # got in ends quickly as well, so this returns once it has said that it
@@ -1791,9 +1812,47 @@ for (( TRY = 1; TRY <= ${MAX_FAILURE:-0}; TRY++ )); do
 done
 check 'lock' 127.0.0.1 smoke01 "${NEW_PASS2}" Reject '-'
 check_ssh 'lock' smoke01 "${NEW_PASS2}" denied 'id -Gn' < /dev/null
+# the lock ends by itself after pwdLockoutDuration, which "list" shows
+check_list 'users list' smoke01 "^smoke01 10004 admin until [0-9-]+ [0-9:]+ ${MAX_FAILURE:-x} ARGON2 smoke01\$"
 check_users 'users unlock' 'unlocked smoke01' '' unlock smoke01
+check_list 'users list' smoke01 '^smoke01 10004 admin - 0 ARGON2 smoke01$'
 check 'users unlock' 127.0.0.1 smoke01 "${NEW_PASS2}" Accept 'AVPair = "shell:priv-lvl=15"'
 check_ssh 'users unlock' smoke01 "${NEW_PASS2}" 'koitohan admin' 'id -Gn' < /dev/null
+
+# A user without a password, as a stopped "add" or a change by hand
+# leaves. The bind fails for any password, and ppolicy does not count
+# the failures: it only looks after the entries that have userPassword.
+# nopass01 has a role, so that both get as far as the bind. "list"
+# shows the state, the lock that only unlock ends (000001010000Z), the
+# lock that is over, a failure out of pwdFailureCountInterval, which no
+# longer counts, and the scheme of a hash written by hand. delete
+# takes the user away again.
+"${COMPOSE[@]}" exec -T openldap sh -c "${LDAP_SUFFIX_SET};"'
+  printf "dn: uid=nopass01,ou=People,%s\nobjectClass: inetOrgPerson\nobjectClass: posixAccount\nuid: nopass01\nuidNumber: 20004\ngidNumber: 10000\nhomeDirectory: /home/nopass01\nloginShell: /bin/sh\ncn: nopass01\nsn: nopass01\n\ndn: cn=readonly,ou=Roles,%s\nchangetype: modify\nadd: uniqueMember\nuniqueMember: uid=nopass01,ou=People,%s\n" \
+    "${SUFFIX}" "${SUFFIX}" "${SUFFIX}" \
+  | ldapmodify -a '"${AS_MANAGER}" > /dev/null 2>&1 \
+&& "${COMPOSE[@]}" exec -T openssh koitohan-update-users > /dev/null 2>&1
+check_list 'no password' nopass01 '^nopass01 20004 readonly - 0 none nopass01$'
+check 'no password' 127.0.0.1 nopass01 "${NEW_PASS}" Reject '-'
+check 'no password' 127.0.0.1 nopass01 '' Reject '-'
+check_ssh 'no password' nopass01 "${NEW_PASS}" denied 'id -Gn' < /dev/null
+check_ssh 'no password' nopass01 '' denied 'id -Gn' < /dev/null
+check_list 'no password' nopass01 '^nopass01 20004 readonly - 0 none nopass01$'
+# the attribute and the value go in as arguments of sh, out of its quoting
+function set_by_hand() {
+  "${COMPOSE[@]}" exec -T openldap sh -c "${LDAP_SUFFIX_SET};"'
+    printf "dn: uid=nopass01,ou=People,%s\nchangetype: modify\nreplace: %s\n%s: %s\n" "${SUFFIX}" "$1" "$1" "$2" \
+    | ldapmodify -e relax '"${AS_MANAGER}" sh "${1}" "${2}" > /dev/null 2>&1
+}
+set_by_hand pwdAccountLockedTime 000001010000Z
+check_list 'users list' nopass01 '^nopass01 20004 readonly yes 0 none '
+set_by_hand pwdAccountLockedTime 20000101000000Z
+check_list 'users list' nopass01 '^nopass01 20004 readonly - 0 none '
+set_by_hand pwdFailureTime 20000101000000Z
+check_list 'users list' nopass01 '^nopass01 20004 readonly - 0 none '
+set_by_hand userPassword '{SSHA}c21va2Vfc21va2Vfc21va2Vfc21va2U='
+check_list 'users list' nopass01 '^nopass01 20004 readonly - 0 SSHA nopass01$'
+check_users 'no password' 'deleted nopass01' '' delete nopass01
 
 check_users 'users delete' 'deleted smoke01' '' delete smoke01
 check_ssh 'users delete' smoke01 "${NEW_PASS2}" denied 'id -Gn' < /dev/null

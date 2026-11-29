@@ -47,7 +47,7 @@ make clean                   # 生成した証明書・鍵、LDIF、ldap_openlda
 docker compose run --rm --no-deps freeradius radiusd -XC   # FreeRADIUS 設定の構文チェック(スタックは起動しない)
 docker compose build openldap freeradius tftpd-hpa openssh chrony   # openldap/build/、freeradius/build/、tftpd-hpa/build/、openssh/build/、chrony/build/ を変更したらビルドし直す(初回は up が自動でビルドする。chrony は名前を指定すれば profile なしでビルドできる)
 docker compose exec openssh koitohan-update-users   # LDAP のユーザーとロールの変更を、SSH のログインに反映する
-bin/manage_users.sh add|delete|role|passwd|unlock <ユーザー> ...   # ユーザーの管理(稼働中のスタックの LDAP を書き換える)
+bin/manage_users.sh add|delete|role|passwd|unlock <ユーザー> ...   # ユーザーの管理(稼働中のスタックの LDAP を書き換える。list は一覧で、何も変えない)
 bin/backup.sh [-k 個数] [ディレクトリ]   # 稼働中のスタックのバックアップ(1つの tar.gz、0600。-k で古いものを消す。既定は /var/backups/koitohan)
 bin/bootstrap.sh [ディレクトリ]   # SD カードや NVMe を替えたあと、欠けている設定か LDAP ディレクトリをバックアップから戻す(確認のあとで。.env がないときに make が案内する)
 bin/restore_ldap.sh <アーカイブ>   # バックアップの LDAP ディレクトリを、空の OpenLDAP の永続データに読み込む(起動はしない。あとで make up)

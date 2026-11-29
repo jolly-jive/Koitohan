@@ -161,7 +161,7 @@ On devices set to try local authentication first, users who have a local account
 
 ## Users and roles
 
-Add and delete users, change a role, set a new password and unlock a user with `bin/manage_users.sh` on the Docker host. Run it while the stack is up.
+Add and delete users, change a role, set a new password, unlock a user and list the users with `bin/manage_users.sh` on the Docker host. Run it while the stack is up.
 
 ```sh
 bin/manage_users.sh add alice operator            # add. A third argument gives the full name
@@ -169,6 +169,7 @@ bin/manage_users.sh role alice admin              # change the role
 bin/manage_users.sh passwd alice                  # set a new password
 bin/manage_users.sh unlock alice                  # unlock
 bin/manage_users.sh delete alice                  # delete
+bin/manage_users.sh list                          # list the users
 ```
 
 - A user has one role: `admin`, `operator` or `readonly`. A user who belongs to no role is rejected on every device. A user put into more than one role without the script is treated as the weakest of them (`readonly`, then `operator`, then `admin`), both on the devices and over SSH.
@@ -177,10 +178,23 @@ bin/manage_users.sh delete alice                  # delete
 - `uidNumber` is handed out in order from 10000. A number is never reused, even after its user is deleted. The files a user leaves behind keep the number as their owner. The next number to hand out is kept in `cn=nextUidNumber` in the LDAP directory.
 - A change reaches SSH logins at once. With `delete` and `role`, the sessions of that user are closed (see [Applying changes to users and roles](ssh.md#applying-changes-to-users-and-roles)).
 - `unlock` lifts the lock of a user who failed to log in too many times, without waiting for it to end (see [Password policy](#password-policy)). Setting a new password with `passwd` lifts the lock as well.
+- `list` shows every user under `ou=People`, one line each:
+
+  ```text
+  USER             UID     ROLE                           LOCKED                    FAILURES PASSWORD   NAME
+  alice            10004   operator                       -                         0        ARGON2     Alice Example
+  bob              10005   readonly (also admin)          until 2026-11-29 18:39:19 10       ARGON2     bob
+  carol            10006   -                              -                         0        none       carol
+  ```
+
+  - `ROLE` is the role that counts on the devices and over SSH. When a user is in more than one role, the others follow in parentheses. `-` means no role (groups that are not roles do not count).
+  - `LOCKED` is `until` and the time the lock ends by itself, `yes` for a lock that only `unlock` ends, or `-`.
+  - `FAILURES` counts the failed logins that still count toward the lock.
+  - `PASSWORD` is the scheme of the stored hash (the hash itself is not shown). `ARGON2` is the current one; `SSHA` is a hash from before Koitohan used Argon2, and changes with the next new password (see [Password hashes](#password-hashes)). `none` means the user has no password and cannot log in anywhere. This happens when `add` stopped halfway, or for a user added by hand. Set one with `passwd`, or delete the user.
 
 In the LDAP directory, users live under `ou=People`, and roles are `groupOfUniqueNames` entries under `ou=Roles`. A user belongs to a role when the role's `uniqueMember` holds the user's DN.
 
-`delete`, `role`, `passwd` and `unlock` also work on users who were added without the script. Such a user needs `posixAccount` to log in over SSH. Give a `uidNumber` from 10000 to 59999 that no other user has and that was never used before, and set `gidNumber` to 10000. The first `add` starts the numbers after the highest one in use at that time.
+`delete`, `role`, `passwd`, `unlock` and `list` also work on users who were added without the script. Such a user needs `posixAccount` to log in over SSH. Give a `uidNumber` from 10000 to 59999 that no other user has and that was never used before, and set `gidNumber` to 10000. The first `add` starts the numbers after the highest one in use at that time.
 
 An example that adds it to an existing user:
 
