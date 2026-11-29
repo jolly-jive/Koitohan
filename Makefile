@@ -8,6 +8,14 @@ ENV_FILE := .env
 
 all: private_dirs certs ldap_dir freeradius_conf device_networks ssh_hostkeys logrotate_conf
 
+### settings
+# Not made: a new Koitohan copies .env.sample, and one with a new SD card
+# or a new host puts back the settings of a backup.
+$(ENV_FILE):
+	@echo '$(ENV_FILE) is missing. For a new Koitohan: cp .env.sample $(ENV_FILE) (README.md).' >&2
+	@echo 'To put back the settings of a backup: bin/bootstrap.sh (docs/backup.md).' >&2
+	@exit 1
+
 ### directories of keys
 # Closed to the other users of the Docker host. CA/freeradius_client.key
 # has to be 0644 for the container, and this is what keeps it in.

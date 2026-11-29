@@ -2,9 +2,11 @@
 #
 # Takes a backup of the running stack into one archive.
 #
-#   backup.sh [-k COUNT] DIRECTORY
+#   backup.sh [-k COUNT] [DIRECTORY]
 #
-# Runs on the Docker host, and needs openldap running.
+# Runs on the Docker host, and needs openldap running. DIRECTORY is
+# /var/backups/koitohan if not given, where bin/bootstrap.sh looks for
+# the newest archive after a new SD card.
 # Writes DIRECTORY/koitohan-<host>-<date>-<time>.tar.gz, mode 0600:
 #
 #   .env, freeradius/config/clients.conf, openssh/hostkeys/
@@ -43,7 +45,7 @@ function die() {
 }
 
 function usage() {
-  echo "usage: ${0##*/} [-k COUNT] DIRECTORY" >&2
+  echo "usage: ${0##*/} [-k COUNT] [DIRECTORY]" >&2
   exit 2
 }
 
@@ -55,10 +57,11 @@ while getopts 'k:' OPT; do
   esac
 done
 shift $((OPTIND - 1))
-[[ $# -eq 1 ]] || usage
+[[ $# -le 1 ]] || usage
 [[ -z "${KEEP}" || "${KEEP}" =~ ^[1-9][0-9]*$ ]] || die "-k ${KEEP}: not a count"
 
-OUT_DIR=$(cd "${1}" && pwd) || die "${1}: no such directory"
+DEFAULT_DIR=/var/backups/koitohan
+OUT_DIR=$(cd "${1:-${DEFAULT_DIR}}" && pwd) || die "${1:-${DEFAULT_DIR}}: no such directory"
 
 cd "${ROOT_DIR}"
 

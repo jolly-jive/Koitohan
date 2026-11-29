@@ -24,7 +24,7 @@
 
 ## バックアップを取る
 
-スタックが起動している状態で、Docker ホストで `bin/backup.sh` を実行します。書き出す先のディレクトリを渡します。
+スタックが起動している状態で、Docker ホストで `bin/backup.sh` を実行します。書き出す先のディレクトリを渡します。渡さなければ `/var/backups/koitohan` に書きます。SD カードを替えたあとに `bin/bootstrap.sh` が探す場所です(「[SD カードや NVMe を替えたとき](#sd-カードや-nvme-を替えたとき)」)。
 
 ```sh
 bin/backup.sh /var/backups/koitohan
@@ -103,6 +103,73 @@ sudo install -d -m 700 -o "$USER" -g "$USER" /var/backups/koitohan
 5. 機器から RADIUS でログインできること、ユーザーが SSH でログインできることを確かめます。ホスト鍵は以前と同じなので、ユーザーの手元で警告は出ません。
 
 手順 1 で古いコミットに切り替えたときは、`git switch main` で追っているブランチに戻り、それ以降の変更を、稼働中の Koitohan と同じ手順で反映してください。
+
+## SD カードや NVMe を替えたとき
+
+データを NVMe に置いていると(「[データを NVMe に置く](storage.ja.md)」)、SD カードを替えれば設定が、NVMe を替えれば LDAP ディレクトリが失われます。`bin/bootstrap.sh` は、欠けているものだけをバックアップから戻し、あるものには触れません。状態は、`.env` があるかと、LDAP ディレクトリがあるかで決まります。
+
+|                    | LDAP ディレクトリがある                  | LDAP ディレクトリが空                                         |
+| ------------------ | ---------------------------------------- | ------------------------------------------------------------- |
+| **`.env` がある**  | 1: 何もしない                            | 2: NVMe を替えた。LDAP ディレクトリを戻す                     |
+| **`.env` がない**  | 3: SD カードを替えた。設定を戻す         | 4: 新しい台、または両方を替えた。設定、続いて LDAP ディレクトリ |
+
+- 設定は、`.env`、`freeradius/config/clients.conf`、`openssh/hostkeys/` です。
+- 3 では、`/var/backups/koitohan` のいちばん新しいアーカイブを使います。NVMe の上にあり、残っているからです。毎日のバックアップをここに書かせておくのは、このためです(「[毎日実行する](#毎日実行する)」)。最後のバックアップのあとに変えた設定は失われます。NVMe の LDAP ディレクトリはどのバックアップより新しいので、触れません。
+- 2 と 4 では、NVMe の上のアーカイブも失われています。Docker ホストの外の写しを、`/var/backups/koitohan/bootstrap/` に1つだけ置いてください。置くことが「これを戻してよい」という意思表示になります。
+- 見つけたものと、することを表示し、`yes` と打つまで何も変えません。アーカイブと違う設定は、それぞれに `y` と答えたときだけ戻し、置き換えたファイルは `<名前>.bootstrap-<日付>-<時刻>` として残します。添えられる手がかりを見てください。サンプルと同じ `clients.conf` や、バックアップより新しいホスト鍵は、先に `make` を実行したためです。
+- `/etc/fstab` のファイルシステムがマウントされていないとき、または LVM のボリュームがあるのに `openldap/data` がマウントポイントでないときは、止まります。LDAP ディレクトリが空に見え、SD カードの上に戻してしまうためです。
+- スタックが起動したら、`bootstrap/` のアーカイブは消してください。次のときに、戻してよいものと取り違えないためです。
+- アーカイブがほかの場所にあれば、そのディレクトリを渡します: `bin/bootstrap.sh <ディレクトリ>`。
+- `.env.sample` にある変数が `.env` になければ、知らせます(以前の版のアーカイブで起きます)。書き足しはしません。
+
+### SD カードを替えた
+
+1. 新しい SD カードを、以前と同じに用意します。Raspberry Pi OS、同じホスト名、Docker、同じパスへのリポジトリの clone です。アーカイブのコミットが古ければ、それに切り替えます(「[新しいホストに復元する](#新しいホストに復元する)」の手順 1)。
+2. 「[データを NVMe に置く](storage.ja.md#稼働中の-koitohan-を-nvme-に移す)」に従って、ボリュームをマウントし直します。手順 1 からは `sudo apt install lvm2` だけを実行し(**手順 1 のほかのコマンドは実行しないこと。NVMe が消えます**)、手順 5 の `/etc/fstab` の行と、手順 6 の設定を入れて、`sudo systemctl daemon-reload && sudo mount -a`。ジャーナルも残します(「[ジャーナルを残す](storage.ja.md#ジャーナルを残す)」)。
+3. 設定を戻し、残りを作って起動します。
+
+   ```sh
+   bin/bootstrap.sh
+   make
+   make host_check
+   make up
+   ```
+
+   `make host_check` が示す `sudo` の作業(logrotate の設定など)も行います。
+
+`make` は新しい CA を作ります。[冗長構成](pair.ja.md)では、この台の `CA/default-ca.pem` をもう片方の台の `openldap/peer/ca.pem` に、もう片方の台の CA をこの台の `openldap/peer/ca.pem` に置き、両方で `make down && make up` します。それまで、2台は複製しません。`bin/bootstrap.sh` も、最後にこのことを知らせます。
+
+### NVMe を替えた
+
+1. 「[NVMe がマウントされていないとき](storage.ja.md#nvme-がマウントされていないとき)」の新しい NVMe の手順で、ボリュームを作ってマウントします。
+2. Docker ホストの外からアーカイブを写し、LDAP ディレクトリを戻して起動します。
+
+   ```sh
+   mkdir -p /var/backups/koitohan/bootstrap
+   install -m 600 <アーカイブ> /var/backups/koitohan/bootstrap/
+   bin/bootstrap.sh
+   make up
+   ```
+
+3. ファームウェアを `tftpd-hpa/tftpboot/firmware/` に戻します。
+
+冗長構成の台は、LDAP ディレクトリをバックアップから戻しません。`bin/bootstrap.sh` は止まって `make up` を案内し、台はもう片方の台からすべてを受け取ります。両方の台で失われたときは、片方を `bin/restore_ldap.sh` で戻します(「[冗長構成の復元](#冗長構成の復元)」)。
+
+### 新しい台、または両方を替えた
+
+「[SD カードを替えた](#sd-カードを替えた)」の手順 1 のとおりにホストを用意します。「[NVMe がマウントされていないとき](storage.ja.md#nvme-がマウントされていないとき)」の新しい NVMe の手順でボリュームを作ってマウントし、移す手順の手順 5 の `/etc/fstab` の行と、手順 6 の設定も入れます。そのあと、次を実行します。
+
+```sh
+mkdir -p /var/backups/koitohan/bootstrap
+install -m 600 <アーカイブ> /var/backups/koitohan/bootstrap/
+bin/bootstrap.sh       # 設定を戻す
+make
+bin/bootstrap.sh       # LDAP ディレクトリを戻す
+make host_check
+make up
+```
+
+ファームウェアも戻します。
 
 ## LDAP ディレクトリだけを復元する
 

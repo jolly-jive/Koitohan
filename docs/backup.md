@@ -24,7 +24,7 @@ These are left out:
 
 ## Taking a backup
 
-Run `bin/backup.sh` on the Docker host while the stack is running. Give it the directory to write to.
+Run `bin/backup.sh` on the Docker host while the stack is running. Give it the directory to write to. Without one, it writes to `/var/backups/koitohan`, which is where `bin/bootstrap.sh` looks after a new SD card (see [Replacing the SD card or the NVMe](#replacing-the-sd-card-or-the-nvme)).
 
 ```sh
 bin/backup.sh /var/backups/koitohan
@@ -103,6 +103,73 @@ Run these in the directory of the repository, as the user who will run the stack
 5. Check that a device can log in over RADIUS and that a user can log in over SSH. The host keys are the same as before, so the clients of the users show no warning.
 
 If you checked out an older commit in step 1, go back to the branch you follow with `git switch main`, and apply the changes since then as you would on a running Koitohan.
+
+## Replacing the SD card or the NVMe
+
+With the data on the NVMe ([Data on the NVMe](storage.md)), a new SD card loses the settings, and a new NVMe loses the LDAP directory. `bin/bootstrap.sh` puts back from a backup what is missing, and leaves alone what is there. It tells the state from whether `.env` is there and whether the LDAP directory is there:
+
+|                     | LDAP directory there                           | LDAP directory empty                                                   |
+| ------------------- | ---------------------------------------------- | ---------------------------------------------------------------------- |
+| **`.env` there**    | 1: nothing to do                               | 2: a new NVMe. It puts back the LDAP directory                         |
+| **no `.env`**       | 3: a new SD card. It puts back the settings    | 4: a new host, or both replaced. The settings, then the LDAP directory |
+
+- The settings are `.env`, `freeradius/config/clients.conf` and `openssh/hostkeys/`.
+- In 3, it takes the newest archive in `/var/backups/koitohan`, which is on the NVMe and still there. This is why the daily backup should write there ([Running it every day](#running-it-every-day)). A change to the settings after the last backup is lost. The LDAP directory on the NVMe is newer than any backup, so it is left alone.
+- In 2 and 4, the archives on the NVMe are gone as well. Copy one from off the host into `/var/backups/koitohan/bootstrap/`, as the only file there. Putting it there is what says that it may be restored.
+- It shows what it found and what it will do, and changes nothing until you type `yes`. A setting that differs from the archive is put back only if you answer `y` for it, and the file it replaces is kept as `<name>.bootstrap-<date>-<time>`. Look at the hints it gives: a `clients.conf` the same as the sample, or host keys made after the backup, come from running `make` first.
+- It stops when a filesystem of `/etc/fstab` is not mounted, or when the host has an LVM volume and `openldap/data` is not a mount point. The LDAP directory would look empty and be put back on the SD card.
+- Once the stack is up, delete the archive in `bootstrap/`, so that it is not taken for one to restore the next time.
+- Give it another directory if the archives are elsewhere: `bin/bootstrap.sh <directory>`.
+- It tells you when `.env` lacks a variable that `.env.sample` has, as an archive of an earlier version may. It adds nothing.
+
+### A new SD card
+
+1. Set up the new SD card as the old one: Raspberry Pi OS, the same host name, Docker, and the repository cloned to the same path. Check out the commit of the archive if it is older (step 1 of [Restoring onto a new host](#restoring-onto-a-new-host)).
+2. Mount the volumes again, following [Data on the NVMe](storage.md#moving-a-running-koitohan-to-the-nvme): `sudo apt install lvm2` only from step 1 (**not the other commands of step 1: they wipe the NVMe**), the lines of `/etc/fstab` of step 5, the setting of step 6, then `sudo systemctl daemon-reload && sudo mount -a`. Keep the journal as well ([Keep the journal](storage.md#keep-the-journal)).
+3. Put back the settings, then make the rest and start:
+
+   ```sh
+   bin/bootstrap.sh
+   make
+   make host_check
+   make up
+   ```
+
+   Do the steps with `sudo` that `make host_check` points to, such as the logrotate config.
+
+`make` makes a new CA. In a [pair](pair.md), put `CA/default-ca.pem` of this host into `openldap/peer/ca.pem` of the other host, and the CA of the other host into `openldap/peer/ca.pem` here, then `make down && make up` on both. Until then the two hosts do not replicate. `bin/bootstrap.sh` reminds you of this.
+
+### A new NVMe
+
+1. Make the volumes and mount them, as in [A new NVMe](storage.md#when-the-nvme-is-not-mounted).
+2. Copy an archive from off the host, then put back the LDAP directory and start:
+
+   ```sh
+   mkdir -p /var/backups/koitohan/bootstrap
+   install -m 600 <archive> /var/backups/koitohan/bootstrap/
+   bin/bootstrap.sh
+   make up
+   ```
+
+3. Put the firmware back into `tftpd-hpa/tftpboot/firmware/`.
+
+In a pair, the host does not take the LDAP directory from a backup: `bin/bootstrap.sh` stops and tells you to run `make up`, and the host receives everything from the other one. If both hosts have lost it, restore one of them with `bin/restore_ldap.sh` ([Restoring a pair](#restoring-a-pair)).
+
+### A new host, or both replaced
+
+Set up the host as in step 1 of [A new SD card](#a-new-sd-card). Make the volumes and mount them as in [A new NVMe](storage.md#when-the-nvme-is-not-mounted), with the lines of `/etc/fstab` of step 5 and the setting of step 6 of the move as well. Then:
+
+```sh
+mkdir -p /var/backups/koitohan/bootstrap
+install -m 600 <archive> /var/backups/koitohan/bootstrap/
+bin/bootstrap.sh       # puts back the settings
+make
+bin/bootstrap.sh       # puts back the LDAP directory
+make host_check
+make up
+```
+
+Put the firmware back as well.
 
 ## Restoring the LDAP directory only
 

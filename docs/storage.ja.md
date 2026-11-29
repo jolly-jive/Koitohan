@@ -217,6 +217,6 @@ NVMe が壊れたときや、論理ボリュームがマウントされていな
   sudo chmod 2770 tftpd-hpa/tftpboot/configs tftpd-hpa/tftpboot/firmware
   ```
 
-  OpenLDAP のディレクトリの所有者は、OpenLDAP が起動のときに整えます。`make host_check` で確かめ、ホストの外のバックアップから LDAP ディレクトリを戻し(「[バックアップと復元](backup.ja.md#ldap-ディレクトリだけを復元する)」)、ファームウェアを置き直します。
+  OpenLDAP のディレクトリの所有者は、OpenLDAP が起動のときに整えます。`make host_check` で確かめ、ホストの外のバックアップから `bin/bootstrap.sh` で LDAP ディレクトリを戻し(「[NVMe を替えた](backup.ja.md#nvme-を替えた)」)、ファームウェアを置き直します。
 
 論理ボリュームが欠けたまま、スタックを起動しないでください。OpenLDAP が SD カードの上に空の LDAP ディレクトリを作ります。

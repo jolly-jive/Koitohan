@@ -217,6 +217,6 @@ When the NVMe has failed, or a volume is not mounted, Docker does not start, and
   sudo chmod 2770 tftpd-hpa/tftpboot/configs tftpd-hpa/tftpboot/firmware
   ```
 
-  OpenLDAP gives its directories their owner when it starts. Check with `make host_check`, then restore the LDAP directory from a backup off the host (see [Backup and restore](backup.md#restoring-the-ldap-directory-only)), and put the firmware back.
+  OpenLDAP gives its directories their owner when it starts. Check with `make host_check`, then put back the LDAP directory from a backup off the host with `bin/bootstrap.sh` (see [A new NVMe](backup.md#a-new-nvme)), and put the firmware back.
 
 Do not start the stack while a volume is missing. OpenLDAP would make an empty LDAP directory on the SD card.
