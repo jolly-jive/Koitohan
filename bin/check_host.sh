@@ -36,7 +36,6 @@ ADMIN_GID=10001
 FREERADIUS_LOG=freeradius/log
 FIRMWARE_DIR=tftpd-hpa/tftpboot/firmware
 CONFIGS_DIR=tftpd-hpa/tftpboot/configs
-# planned, and not there yet: skipped while it is missing
 INCOMING_DIR=tftpd-hpa/tftpboot/incoming
 SYSLOG_HOSTS_DIR=syslog-ng/log/Hosts
 LOGROTATE_CONF=logrotate/koitohan
@@ -133,66 +132,72 @@ fi
 ### tftpd-hpa/tftpboot/
 check_tftp_dir "${FIRMWARE_DIR}" 'the quick start in README.md'
 check_tftp_dir "${CONFIGS_DIR}" 'docs/tftp.md'
+check_tftp_dir "${INCOMING_DIR}" 'docs/tftp.md'
 
 # A filesystem of its own, the image file of docs/tftp.md or a logical
 # volume of section 9.1 of the design, bounds what uploads can use. A
 # directory of another filesystem bound there does not. Strongly
 # recommended, not required, hence WARN.
-CONFIGS_MOUNT=$(findmnt -n -o SOURCE,FSROOT,OPTIONS -M "${CONFIGS_DIR}" 2> /dev/null | tail -n 1)
-if [[ -z "${CONFIGS_MOUNT}" ]]; then
-  warn "${CONFIGS_DIR}: nothing is mounted. Uploads have no space limit." \
-    "See \"Limit the space uploads can use\" in docs/tftp.md."
-else
-  read -r SOURCE FSROOT OPTIONS <<< "${CONFIGS_MOUNT}"
+function check_upload_mount() {
+  local DIR=${1}
+  local IN_CONTAINER=/tftpboot/${1##*/}
+  local MOUNT SOURCE FSROOT OPTIONS OPTION MISSING_OPTIONS
+  local HOST_DEVICE SERVICE MOUNTINFO CONTAINER_DEVICE
+
+  MOUNT=$(findmnt -n -o SOURCE,FSROOT,OPTIONS -M "${DIR}" 2> /dev/null | tail -n 1)
+  if [[ -z "${MOUNT}" ]]; then
+    warn "${DIR}: nothing is mounted. Uploads have no space limit." \
+      "See \"Limit the space uploads can use\" in docs/tftp.md."
+    skip "/etc/fstab: nothing is mounted on ${DIR}"
+    skip "containers: nothing is mounted on ${DIR}"
+    return
+  fi
+
+  read -r SOURCE FSROOT OPTIONS <<< "${MOUNT}"
   SOURCE=${SOURCE%%\[*}
   MISSING_OPTIONS=()
   for OPTION in nodev nosuid noexec; do
     [[ ",${OPTIONS}," == *",${OPTION},"* ]] || MISSING_OPTIONS+=("${OPTION}")
   done
   if [[ "${FSROOT}" != / ]]; then
-    warn "${CONFIGS_DIR}: ${FSROOT} of ${SOURCE} is bound there, not a filesystem of its own. Uploads share its space." \
+    warn "${DIR}: ${FSROOT} of ${SOURCE} is bound there, not a filesystem of its own. Uploads share its space." \
       "See \"Limit the space uploads can use\" in docs/tftp.md."
   elif [[ ${#MISSING_OPTIONS[@]} -gt 0 ]]; then
-    warn "${CONFIGS_DIR}: mounted without ${MISSING_OPTIONS[*]}" \
+    warn "${DIR}: mounted without ${MISSING_OPTIONS[*]}" \
       "See \"Limit the space uploads can use\" in docs/tftp.md."
   else
-    ok "${CONFIGS_DIR}: a filesystem of its own is mounted (${SOURCE})"
+    ok "${DIR}: a filesystem of its own is mounted (${SOURCE})"
   fi
-fi
 
-if [[ -n "${CONFIGS_MOUNT}" ]]; then
-  if findmnt -n --fstab -M "${ROOT_DIR}/${CONFIGS_DIR}" > /dev/null 2>&1; then
-    ok "/etc/fstab: has ${CONFIGS_DIR}"
+  if findmnt -n --fstab -M "${ROOT_DIR}/${DIR}" > /dev/null 2>&1; then
+    ok "/etc/fstab: has ${DIR}"
   else
-    warn "/etc/fstab: no line for ${CONFIGS_DIR}. The mount goes away when the host reboots." \
+    warn "/etc/fstab: no line for ${DIR}. The mount goes away when the host reboots." \
       "See \"Limit the space uploads can use\" in docs/tftp.md."
   fi
-else
-  skip "/etc/fstab: nothing is mounted on ${CONFIGS_DIR}"
-fi
 
-# A mount made after the stack started does not reach the containers
-# until they restart.
-if [[ -n "${CONFIGS_MOUNT}" ]]; then
-  HOST_DEVICE=$(findmnt -n -o MAJ:MIN -M "${CONFIGS_DIR}")
+  # A mount made after the stack started does not reach the containers
+  # until they restart.
+  HOST_DEVICE=$(findmnt -n -o MAJ:MIN -M "${DIR}")
   HOST_DEVICE=${HOST_DEVICE//[[:space:]]/}
   for SERVICE in tftpd-hpa openssh; do
     if [[ -z "$(docker compose ps -q --status running ${SERVICE} 2> /dev/null)" ]]; then
-      skip "${SERVICE}: not running, so its view of /tftpboot/configs is not checked"
+      skip "${SERVICE}: not running, so its view of ${IN_CONTAINER} is not checked"
       continue
     fi
     MOUNTINFO=$(docker compose exec -T ${SERVICE} cat /proc/self/mountinfo 2> /dev/null)
-    CONTAINER_DEVICE=$(awk '$5 == "/tftpboot/configs" { print $3 }' <<< "${MOUNTINFO}")
+    CONTAINER_DEVICE=$(awk -v TARGET="${IN_CONTAINER}" '$5 == TARGET { print $3 }' <<< "${MOUNTINFO}")
     if [[ "${CONTAINER_DEVICE}" == "${HOST_DEVICE}" ]]; then
-      ok "${SERVICE}: sees the mount on /tftpboot/configs"
+      ok "${SERVICE}: sees the mount on ${IN_CONTAINER}"
     else
-      warn "${SERVICE}: does not see the mount on /tftpboot/configs" \
+      warn "${SERVICE}: does not see the mount on ${IN_CONTAINER}" \
         "docker compose restart ${SERVICE}"
     fi
   done
-else
-  skip "containers: nothing is mounted on ${CONFIGS_DIR}"
-fi
+}
+
+check_upload_mount "${CONFIGS_DIR}"
+check_upload_mount "${INCOMING_DIR}"
 
 ### logrotate
 # logrotate skips a config that is not owned by root, or that the group
@@ -277,7 +282,6 @@ if on_disk "${REPO_DEVICE}" mmcblk; then
     ON_NVME=()
     NOT_ON_NVME=()
     for STORAGE_PATH in "${STORAGE_PATHS[@]}"; do
-      [[ "${STORAGE_PATH}" == "${INCOMING_DIR}" && ! -e "${STORAGE_PATH}" ]] && continue
       if on_disk "$(device_of -M "$(absolute_path "${STORAGE_PATH}")")" nvme; then
         ON_NVME+=("${STORAGE_PATH}")
       else

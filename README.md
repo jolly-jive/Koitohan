@@ -76,7 +76,7 @@ FreeRADIUS runs as uid 101 and writes its logs to `freeradius/log/`. Without the
 
 The `install` hands the configuration of the log rotation to logrotate on the Docker host (see [Rotation](docs/logs.md#rotation)).
 
-The `chown` and `chmod` on `firmware/` open the directory to the users with the role `admin`, and to no other user who logs in over SSH (see the [user guide](docs/user-guide.md#handing-out-firmware-and-taking-out-configurations-admin-only)). The steps in [TFTP](docs/tftp.md) do the same for `configs/`.
+The `chown` and `chmod` on `firmware/` open the directory to the users with the role `admin`, and to no other user who logs in over SSH (see the [user guide](docs/user-guide.md#handing-out-firmware-and-taking-out-configurations-admin-only)). The steps in [TFTP](docs/tftp.md) do the same for `configs/` and `incoming/`.
 
 `make host_check` checks the state of the Docker host that `make` does not make: the steps above done with `sudo`, the image file of [TFTP](docs/tftp.md), the memory controller that [SSH](docs/ssh.md) needs, the sync of the clock, and an LDAP server left by the `slapd` package (see above). It runs without `sudo`, changes nothing, and prints `OK`, `NG`, `WARN` or `SKIP` for each item, with what to do for an `NG` or a `WARN`. It fails when there is an `NG`. A `WARN` is a recommended step that was left out. Run it again whenever you have changed the host or regenerated the logrotate config.
 
@@ -166,7 +166,7 @@ These files contain private keys, shared secrets or password hashes. Git ignores
 - `freeradius/config/mods-available/ldap_openldap`
 - `openldap/ldif/*.ldif`
 - `openssh/hostkeys/`
-- `tftpd-hpa/tftpboot/configs/` (device configurations, which can contain password hashes and shared secrets)
+- `tftpd-hpa/tftpboot/configs/` and `tftpd-hpa/tftpboot/incoming/` (device configurations, which can contain password hashes and shared secrets)
 
 `make` and `make up` close `CA/` and `openssh/hostkeys/` to everyone but their owner (0700). `CA/freeradius_client.key` has the mode 0644, because FreeRADIUS reads it as uid 101 inside the container. The mode of the directory is what keeps it from the other users of the Docker host, so do not loosen it.
 
@@ -176,7 +176,7 @@ The device logs under `syslog-ng/log/Hosts/` are readable by every user on the D
 
 RADIUS logins use PAP, so the shared secret of each client is what protects the user's password on the wire. Use a long random secret for each device.
 
-TFTP has neither authentication nor encryption. Anyone who can reach 69/udp and knows a file name can download files from `firmware/` and `configs/`, and can overwrite files in `configs/`. That includes the configurations you have backed up. Publish 69/udp only to a trusted management network.
+TFTP has neither authentication nor encryption. Anyone who can reach 69/udp and knows a file name can download files from `firmware/` and `configs/`, and can overwrite files in `configs/` and `incoming/`. That includes the configurations you have backed up to `configs/`. Have the devices back up to `incoming/`, which TFTP does not let anyone download from, with the time in the file names (see [TFTP](docs/tftp.md#incoming-uploads-only)). Publish 69/udp only to a trusted management network.
 
 ## Documentation
 

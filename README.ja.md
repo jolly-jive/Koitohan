@@ -76,7 +76,7 @@ FreeRADIUS は uid 101 で動作し、`freeradius/log/` にログを書き込み
 
 `install` は、ログのローテーションの設定を Docker ホストの logrotate に渡します(「[ローテーション](docs/logs.ja.md#ローテーション)」を参照)。
 
-`firmware/` の `chown` と `chmod` は、SSH でログインしたユーザーのうち、ロール `admin` のユーザーにだけこのディレクトリを開きます(「[ユーザーズガイド](docs/user-guide.ja.md#ファームウェアを配るコンフィグを取り出すadmin-のみ)」を参照)。`configs/` の同じ設定は、「[TFTP](docs/tftp.ja.md)」の手順に含まれています。
+`firmware/` の `chown` と `chmod` は、SSH でログインしたユーザーのうち、ロール `admin` のユーザーにだけこのディレクトリを開きます(「[ユーザーズガイド](docs/user-guide.ja.md#ファームウェアを配るコンフィグを取り出すadmin-のみ)」を参照)。`configs/` と `incoming/` の同じ設定は、「[TFTP](docs/tftp.ja.md)」の手順に含まれています。
 
 `make host_check` は、Docker ホストの状態のうち `make` が作らないものを確かめます。上の `sudo` の手作業、「[TFTP](docs/tftp.ja.md)」のイメージファイル、「[SSH](docs/ssh.ja.md)」が必要とするメモリのコントローラ、時刻の同期、`slapd` パッケージが残した LDAP のサーバー(上を参照)が対象です。`sudo` を使わずに実行でき、何も変更しません。項目ごとに `OK`、`NG`、`WARN`、`SKIP` を表示し、`NG` と `WARN` には対処を添えます。`NG` が1つでもあれば失敗します。`WARN` は、推奨の手順が抜けていることを表します。ホストの設定を変えたときや、logrotate の設定を生成し直したときにも実行してください。
 
@@ -166,7 +166,7 @@ docker compose logs -f freeradius
 - `freeradius/config/mods-available/ldap_openldap`
 - `openldap/ldif/*.ldif`
 - `openssh/hostkeys/`
-- `tftpd-hpa/tftpboot/configs/`(機器のコンフィグ。パスワードのハッシュや共有シークレットを含むことがあります)
+- `tftpd-hpa/tftpboot/configs/` と `tftpd-hpa/tftpboot/incoming/`(機器のコンフィグ。パスワードのハッシュや共有シークレットを含むことがあります)
 
 `CA/` と `openssh/hostkeys/` は、`make` と `make up` が、所有者しか入れないディレクトリ(0700)にします。`CA/freeradius_client.key` のパーミッションは 0644 です(FreeRADIUS が、コンテナの中で uid 101 として読むためです)。Docker ホストのほかのユーザーから守っているのは、このディレクトリのパーミッションなので、緩めないでください。
 
@@ -176,7 +176,7 @@ CA の秘密鍵は、証明書を発行したあとに消されます。`make ce
 
 RADIUS のログインは PAP を使うため、通信経路上でユーザーのパスワードを守るのは、各クライアントの共有シークレットです。機器ごとに長いランダムなシークレットを使ってください。
 
-TFTP には認証も暗号化もありません。69/udp に到達できる相手は、ファイル名がわかれば `firmware/` と `configs/` のファイルを取得でき、`configs/` のファイルを上書きできます。バックアップしたコンフィグも取得の対象です。69/udp は、信頼できる管理用のネットワークにだけ公開してください。
+TFTP には認証も暗号化もありません。69/udp に到達できる相手は、ファイル名がわかれば `firmware/` と `configs/` のファイルを取得でき、`configs/` と `incoming/` のファイルを上書きできます。`configs/` にバックアップしたコンフィグも取得の対象です。機器のバックアップは、TFTP から誰も取得できない `incoming/` に、時刻の入った名前で送らせてください(「[TFTP](docs/tftp.ja.md#incoming-アップロードのみ)」を参照)。69/udp は、信頼できる管理用のネットワークにだけ公開してください。
 
 ## ドキュメント
 

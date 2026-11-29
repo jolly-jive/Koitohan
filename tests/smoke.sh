@@ -9,7 +9,8 @@
 # type and role, then that the detail logs survive a rotation, then
 # that FreeRADIUS, syslog-ng, tftpd-hpa and chrony take nothing from
 # outside the networks of the devices, that tftpd-hpa records a transfer
-# in a file, and that chrony stops serving over its limit, then
+# in a file and gives nothing back from incoming, and that chrony stops
+# serving over its limit, then
 # logs in over ssh as each role and checks where the users can connect
 # to from there, then manages and lists the users
 # with bin/manage_users.sh, then runs into the password policy of
@@ -972,6 +973,43 @@ function check_tftp_uploads() {
   check_found 'tftp upload' 'compose' 'read_only true' "${OUT}"
 }
 
+# Uploads to incoming, which keeps what comes, also over a file of the
+# same name, as configs does, and gives nothing back over TFTP: however
+# the name spells the directory (--path-as-is keeps curl from cleaning
+# it up), and only there, as the same file in configs goes out.
+function check_tftp_incoming() {
+  local DIR="${KOITOHAN_GENERATED_ROOT}/upload"
+  local ADDR OUT FILE NAME
+
+  mkdir -p "${DIR}"
+  head -c 1000 /dev/urandom > "${DIR}/in-first"
+  head -c 300 /dev/urandom > "${DIR}/in-second"
+  ADDR=$(address_of tftpd-hpa)
+
+  for FILE in in-first in-second; do
+    OUT=$(curl -s -S -m 5 -T "${DIR}/${FILE}" "tftp://${ADDR}/incoming/smoke-upload.cfg" 2>&1)
+    check_found 'tftp incoming' "upload ${FILE#in-}" \
+      "$(tftp_expected "${DIR}/${FILE}" "$(stat -c %s "${DIR}/${FILE}")")" \
+      "$(tftp_stored incoming/smoke-upload.cfg) ${OUT}"
+  done
+
+  # in.tftpd has to answer with an error, and send nothing of the file
+  for NAME in incoming/smoke-upload.cfg /incoming/smoke-upload.cfg \
+              ./incoming/smoke-upload.cfg ././incoming/smoke-upload.cfg \
+              incoming//smoke-upload.cfg configs/../incoming/smoke-upload.cfg \
+              ../incoming/smoke-upload.cfg; do
+    OUT=$(curl -s -S -m 5 --path-as-is -o "${DIR}/in-got" "tftp://${ADDR}/${NAME}" 2>&1)
+    [[ ! -s "${DIR}/in-got" ]] && grep -q -F 'TFTP: ' <<< "${OUT}" && OUT='refused'
+    rm -f "${DIR}/in-got"
+    check_found 'tftp incoming' "download ${NAME}" 'refused' "${OUT}"
+  done
+
+  OUT=$("${COMPOSE[@]}" exec -T tftpd-hpa \
+          cp -p /tftpboot/incoming/smoke-upload.cfg /tftpboot/configs/smoke-incoming.cfg 2>&1)
+  OUT+=$(curl -s -S -m 5 "tftp://${ADDR}/configs/smoke-incoming.cfg" 2>&1 | md5sum | cut -d ' ' -f 1)
+  check_found 'tftp incoming' 'download from configs' "$(md5sum < "${DIR}/in-second" | cut -d ' ' -f 1)" "${OUT}"
+}
+
 # OpenLDAP takes TLS 1.3 and nothing older. The handshake comes from
 # the Docker host, with the client certificate of FreeRADIUS. A refusal
 # has to be the alert for the version: a handshake that fails for any
@@ -1310,11 +1348,12 @@ if ! wait_ldap_ready; then
   exit 1
 fi
 
-# configs as docs/tftp.md sets it up on the Docker host: in.tftpd (1000)
-# writes, the role admin (10001) reads
+# configs and incoming as docs/tftp.md sets them up on the Docker host:
+# in.tftpd (1000) writes, the role admin (10001) reads
 if ! "${COMPOSE[@]}" exec -T tftpd-hpa sh -c '
-       chown 1000:10001 /tftpboot/configs && chmod 2770 /tftpboot/configs'; then
-  echo 'could not set up configs of tftpd-hpa'
+       chown 1000:10001 /tftpboot/configs /tftpboot/incoming \
+       && chmod 2770 /tftpboot/configs /tftpboot/incoming'; then
+  echo 'could not set up configs and incoming of tftpd-hpa'
   exit 1
 fi
 
@@ -1474,6 +1513,7 @@ check_tftp_networks allowed 'koitohan-smoke'
 check_ntp networks allowed 'served'
 check_tftp_log
 check_tftp_uploads
+check_tftp_incoming
 # bin/check_services.sh, while every service works, then with one
 # broken at a time. configs/ owned by root stands for the image file of
 # docs/tftp.md that is not mounted.
@@ -1608,6 +1648,9 @@ firmware|readonly01|${PASS_READONLY}|refused|touch /tftpboot/firmware/smoke ${TO
 configs|admin01|${PASS_ADMIN}|written|touch /tftpboot/configs/smoke ${TOUCH}
 configs|operator01|${PASS_OPERATOR}|refused|ls /tftpboot/configs ${TOUCH}
 configs|readonly01|${PASS_READONLY}|refused|ls /tftpboot/configs ${TOUCH}
+incoming|admin01|${PASS_ADMIN}|written|touch /tftpboot/incoming/smoke ${TOUCH}
+incoming|operator01|${PASS_OPERATOR}|refused|ls /tftpboot/incoming ${TOUCH}
+incoming|readonly01|${PASS_READONLY}|refused|ls /tftpboot/incoming ${TOUCH}
 logs|readonly01|${PASS_READONLY}|smoke LINK-3|zgrep -h LINK-3 /logs/Hosts/*/*.log-2026-10-10.gz
 logs|readonly01|${PASS_READONLY}|koitohan-smoke [allowed]|grep -h -o -F 'koitohan-smoke [allowed]' /logs/Hosts/${HOST_LOG:-missing}
 CASES

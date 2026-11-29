@@ -85,11 +85,11 @@ bin/check_services.sh [-q]   # 稼働中のスタックの各サービスを、�
 - ファイル単体のバインドマウントは、ホスト側にファイルがないと Docker が同名の root 所有ディレクトリを作る。`docker compose up` を直接叩く前に `make freeradius_conf` を済ませること。`make up` は、`CA/openldap_replication.crt`(最後に作る証明書で、以前の版は作らなかった)がないと止まり、`syslog-ng/log/Hosts/` がなければ作る(Docker に root 所有で作らせると、syslog-ng が書けなくなる)。
 - `openldap/data/` と `openldap/config/` はコンテナが uid 100、gid 101(イメージの `ldap`)に chown する(起動のたび。`openldap/config/.gitkeep` も含まれるが、git は所有者を記録しない)。永続データを消すのは `sudo` の作業で(`make down` のあと `sudo find openldap/data openldap/config -mindepth 1 ! -name .gitkeep -delete`)、LDAP ディレクトリの中身が失われるので、必ず事前に確認すること。
 - `freeradius/log/` は uid 101(イメージの `freerad`)の所有にしておく(`sudo chown -R 101:101 freeradius/log`)。`radius.log` は root のうちに開かれるので所有者が違っても書けるが、`radacct/` 以下の詳細ログは降格後に作るため、書けないとログインがすべて Reject になる。スモークテストは匿名ボリュームを使うので、この不備を検出できない。
-- `tftpd-hpa/tftpboot/firmware/` と `configs/` は、所有者 uid 1000(`in.tftpd`)、グループ GID 10001(ロール `admin`)、パーミッション 2770 にする(`sudo` の作業。手順は README のクイックスタートと `docs/tftp.md`)。ロール `admin` のユーザーが置いたファイルは、「その他」に読み取り権限がないと `in.tftpd` が読めない。
+- `tftpd-hpa/tftpboot/firmware/`、`configs/`、`incoming/` は、所有者 uid 1000(`in.tftpd`)、グループ GID 10001(ロール `admin`)、パーミッション 2770 にする(`sudo` の作業。手順は README のクイックスタートと `docs/tftp.md`)。ロール `admin` のユーザーが置いたファイルは、「その他」に読み取り権限がないと `in.tftpd` が読めない。
 - `syslog-ng/log/Hosts/` 以下のディレクトリは 0755 で作らせている(`syslog-ng.conf` の `dir-perm`)。SSH でログインしたユーザーが読むためで、0700 に戻すとログが見えなくなる。
-- `tftpd-hpa/tftpboot/configs/` は意図して追跡していない(`.gitkeep` も置かない)。ループバックイメージのマウントポイントであり、下のディレクトリを root 所有にしておくことで、マウントが外れたときに書き込みがホストのディスクへ落ちるのを防いでいる。存在しない場合は Docker が root 所有で作るので、アップロードが失敗する側に倒れる。
+- `tftpd-hpa/tftpboot/configs/` と `incoming/` は意図して追跡していない(`.gitkeep` も置かない)。ループバックイメージのマウントポイントであり、下のディレクトリを root 所有にしておくことで、マウントが外れたときに書き込みがホストのディスクへ落ちるのを防いでいる。存在しない場合は Docker が root 所有で作るので、アップロードが失敗する側に倒れる。
 - TFTP をホスト自身から試すときは、公開アドレス(`<ホストの IP>:69`)ではなくコンテナのアドレスに向ける。ホストから自分の公開アドレス宛てだと、ダウンロードがタイムアウトする(原因は未特定。`network_mode: host` では起きない)。外部のクライアントからは問題なく通る。
-- `freeradius/log/radacct/<client-ip>/`、`syslog-ng/log/Hosts/<ip>/`、`tftpd-hpa/tftpboot/configs/` は実機から届いた稼働中のデータであり、テスト用のフィクスチャではない。
+- `freeradius/log/radacct/<client-ip>/`、`syslog-ng/log/Hosts/<ip>/`、`tftpd-hpa/tftpboot/configs/`、`tftpd-hpa/tftpboot/incoming/` は実機から届いた稼働中のデータであり、テスト用のフィクスチャではない。
 - `test` は `all` に依存させていない。`.env` がスタンプより新しいと、テストのついでに CA を作り直してしまうため。
 - FreeRADIUS や tftpd-hpa のログのマウント先を変えたときは、`tests/compose.test.yaml` の匿名ボリュームのパスも合わせること。合わせないと、テストが `freeradius/log/` や `tftpd-hpa/log/` に書き込む。
 - syslog-ng と tftpd-hpa の公開ポート(`compose.yaml` のホスト側の番号)を変えたら、OpenSSH の `entrypoint.sh` が断る番号も揃える(`openssh/CLAUDE.md`)。

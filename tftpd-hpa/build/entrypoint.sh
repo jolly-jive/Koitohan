@@ -46,4 +46,8 @@ drop="setpriv --bounding-set -net_admin"
 mkdir -p /var/log/tftpd
 $drop syslogd -n -t -s 0 -f /etc/syslog.conf -O - &
 
-exec $drop in.tftpd --foreground --user tftpd --secure --create --permissive --umask 022 --verbose /tftpboot
+# /etc/tftpd.remap refuses downloads from incoming/, which takes uploads
+# only. The files there are readable by in.tftpd like those in configs/,
+# so the rule is all that keeps them in.
+exec $drop in.tftpd --foreground --user tftpd --secure --create --permissive --umask 022 --verbose \
+    --map-file /etc/tftpd.remap /tftpboot

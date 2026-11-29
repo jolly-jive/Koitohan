@@ -8,13 +8,13 @@ So far the pair has been tested with two OpenLDAP containers on one Docker host 
 
 ## What the hosts share
 
-| What                                         | Between the hosts                                                    |
-| -------------------------------------------- | -------------------------------------------------------------------- |
-| Users, roles, passwords, locks               | Replicated by OpenLDAP                                               |
-| Logs                                         | Not shared. The devices send them to both hosts.                     |
-| `configs/` of TFTP                           | Not shared. The settings of each device decide where it sends.       |
-| `firmware/` of TFTP                          | Not shared. Put the files on both hosts.                             |
-| `.env`, `clients.conf`, the certificates     | Each host has its own. Each host has a CA of its own.                |
+| What                                     | Between the hosts                                              |
+| ---------------------------------------- | -------------------------------------------------------------- |
+| Users, roles, passwords, locks           | Replicated by OpenLDAP                                         |
+| Logs                                     | Not shared. The devices send them to both hosts.               |
+| `configs/` and `incoming/` of TFTP       | Not shared. The settings of each device decide where it sends. |
+| `firmware/` of TFTP                      | Not shared. Put the files on both hosts.                       |
+| `.env`, `clients.conf`, the certificates | Each host has its own. Each host has a CA of its own.          |
 
 ## Settings
 

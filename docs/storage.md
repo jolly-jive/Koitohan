@@ -22,6 +22,7 @@ The whole NVMe is one physical volume of LVM, in one volume group, `koitohan`. E
 | `radius`       | `freeradius/log`              |   2G |
 | `tftplog`      | `tftpd-hpa/log`               |   1G |
 | `configs`      | `tftpd-hpa/tftpboot/configs`  |   1G |
+| `incoming`     | `tftpd-hpa/tftpboot/incoming` |   1G |
 | `firmware`     | `tftpd-hpa/tftpboot/firmware` |   4G |
 | `backup`       | `/var/backups/koitohan`       |   2G |
 
@@ -29,7 +30,7 @@ The paths without a leading `/` are in the repository (`/srv/koitohan`). The res
 
 - The settings (`.env`, `clients.conf`, `openssh/hostkeys/`, `openldap/peer/`) and what `make` makes (`CA/` and others) stay on the SD card. Take [backups](backup.md) of them: a new SD card does not have them.
 - Of `/var`, only `/var/lib/docker` and `/var/log` go to the NVMe. The package database in `/var/lib/dpkg` belongs with the system on the SD card.
-- `configs/` gets a logical volume in place of the image file of [TFTP](tftp.md#limit-the-space-uploads-can-use-strongly-recommended). The size of the volume limits the uploads.
+- `configs/` and `incoming/` get logical volumes in place of the image files of [TFTP](tftp.md#limit-the-space-uploads-can-use-strongly-recommended). The size of each volume limits the uploads.
 - The backups go outside the repository. `rm -rf` of the repository, or `git clean -fdx`, does not stop at a mount point, and the backups must not go with it. Keep a copy off the host as well: the NVMe can fail too.
 
 ## Moving a running Koitohan to the NVMe
@@ -52,9 +53,10 @@ Run these in the directory of the repository, as the user who runs the stack. Th
    sudo lvcreate -L 2G   -n radius      koitohan
    sudo lvcreate -L 1G   -n tftplog     koitohan
    sudo lvcreate -L 1G   -n configs     koitohan
+   sudo lvcreate -L 1G   -n incoming    koitohan
    sudo lvcreate -L 4G   -n firmware    koitohan
    sudo lvcreate -L 2G   -n backup      koitohan
-   for LV in docker varlog ldap-data ldap-config syslog radius tftplog configs firmware backup; do
+   for LV in docker varlog ldap-data ldap-config syslog radius tftplog configs incoming firmware backup; do
      sudo mkfs.ext4 -q -L "${LV}" "/dev/koitohan/${LV}"
    done
    ```
@@ -98,6 +100,17 @@ Run these in the directory of the repository, as the user who runs the stack. Th
    copy_to varlog      /var/log
    ```
 
+   `incoming/` is new, and has nothing to copy. Give its volume the owner and the mode, and make the mount point, owned by root:
+
+   ```sh
+   sudo mount /dev/koitohan/incoming /mnt/koitohan \
+     && sudo rmdir /mnt/koitohan/lost+found \
+     && sudo chown 1000:10001 /mnt/koitohan \
+     && sudo chmod 2770 /mnt/koitohan
+   sudo umount /mnt/koitohan
+   sudo mkdir -p tftpd-hpa/tftpboot/incoming
+   ```
+
    `/var/lib/docker` may also start empty: skip its `copy_to`, and Docker builds and pulls the images again at the next `make up`. Copy `/var/log`: the packages made their directories in it when they were installed, and nothing makes them again.
 
 5. Mount the volumes at boot. First turn the line of `configs.img` in `/etc/fstab` into a comment. **Do not leave it**: with two lines for `configs/`, systemd mounts the first one, the image file, and drops the line of the volume with only a word in the journal. `make host_check` warns of it.
@@ -122,6 +135,7 @@ Run these in the directory of the repository, as the user who runs the stack. Th
    /dev/koitohan/radius      ${R}/freeradius/log          ext4 ${OPTS} 0 2
    /dev/koitohan/tftplog     ${R}/tftpd-hpa/log           ext4 ${OPTS} 0 2
    /dev/koitohan/configs     ${R}/tftpd-hpa/tftpboot/configs  ext4 ${OPTS} 0 2
+   /dev/koitohan/incoming    ${R}/tftpd-hpa/tftpboot/incoming ext4 ${OPTS} 0 2
    /dev/koitohan/firmware    ${R}/tftpd-hpa/tftpboot/firmware ext4 ${OPTS} 0 2
    /dev/koitohan/backup      /var/backups/koitohan        ext4 ${OPTS} 0 2
    EOF
@@ -136,7 +150,7 @@ Run these in the directory of the repository, as the user who runs the stack. Th
    sudo mkdir -p /etc/systemd/system/docker.service.d
    sudo tee /etc/systemd/system/docker.service.d/koitohan-mounts.conf > /dev/null <<EOF
    [Unit]
-   RequiresMountsFor=/var/lib/docker ${R}/openldap/data ${R}/openldap/config ${R}/syslog-ng/log ${R}/freeradius/log ${R}/tftpd-hpa/log ${R}/tftpd-hpa/tftpboot/firmware
+   RequiresMountsFor=/var/lib/docker ${R}/openldap/data ${R}/openldap/config ${R}/syslog-ng/log ${R}/freeradius/log ${R}/tftpd-hpa/log ${R}/tftpd-hpa/tftpboot/firmware ${R}/tftpd-hpa/tftpboot/incoming
    EOF
    sudo systemctl daemon-reload
    ```
@@ -153,7 +167,7 @@ Run these in the directory of the repository, as the user who runs the stack. Th
 
    ```sh
    findmnt -n -o TARGET,SOURCE | grep koitohan
-   make host_check      # "OK storage: the data is on the NVMe" and "OK docker.service: waits for the mounts on 7 paths"
+   make host_check      # "OK storage: the data is on the NVMe" and "OK docker.service: waits for the mounts on 8 paths"
    make up
    bin/check_services.sh
    ```
@@ -173,6 +187,28 @@ ls -la /mnt/sd/srv/koitohan/openldap/data    # the old copy
 Delete what is under each directory with `sudo find /mnt/sd<path> -mindepth 1 -delete`, for the directories of step 4 except two. Leave `tftpd-hpa/tftpboot/configs` an empty directory owned by root (see [TFTP](tftp.md#limit-the-space-uploads-can-use-strongly-recommended)). Leave `/var/log` as it is: the host uses it when the NVMe is missing, and a new NVMe gets its copy from it. Check each path before you delete. Then `sudo umount /mnt/sd`, and delete the image file: `sudo rm tftpd-hpa/configs.img`.
 
 Leave the directories themselves. They are the mount points.
+
+### Adding `incoming/` to a Koitohan already on the NVMe
+
+A Koitohan moved before `incoming/` came (see [TFTP](tftp.md)) has no volume for it. Make one, and add it to `/etc/fstab` and to the setting of step 6:
+
+```sh
+R=$PWD
+sudo lvcreate -L 1G -n incoming koitohan
+sudo mkfs.ext4 -q -L incoming /dev/koitohan/incoming
+sudo mkdir -p tftpd-hpa/tftpboot/incoming
+echo "/dev/koitohan/incoming    ${R}/tftpd-hpa/tftpboot/incoming ext4 noatime,nodev,nosuid,noexec,nofail,x-systemd.device-timeout=10s 0 2" | sudo tee -a /etc/fstab
+sudo sed -i "/^RequiresMountsFor=/s|\$| ${R}/tftpd-hpa/tftpboot/incoming|" /etc/systemd/system/docker.service.d/koitohan-mounts.conf
+sudo systemctl daemon-reload
+sudo mount tftpd-hpa/tftpboot/incoming
+sudo rmdir tftpd-hpa/tftpboot/incoming/lost+found
+sudo chown 1000:10001 tftpd-hpa/tftpboot/incoming
+sudo chmod 2770 tftpd-hpa/tftpboot/incoming
+make up
+make host_check      # "OK docker.service: waits for the mounts on 8 paths"
+```
+
+Run the `sed` once: each run adds the path again. `make up` makes tftpd-hpa and OpenSSH again, with the new mount. If they were already made again with this version before the mount, `docker compose restart tftpd-hpa openssh` instead.
 
 ### Keep the journal
 
@@ -206,15 +242,15 @@ When the NVMe has failed, or a volume is not mounted, Docker does not start, and
 - A new NVMe: make the volumes (step 1), and mount them (`sudo mount -a`; the lines of step 5 and the setting of step 6 are still there). Copy `/var/log` from the SD card underneath (see [After the move](#after-the-move); `/var/lib/docker` can start empty). Then give the directories of the repository what the copy of step 4 would have kept:
 
   ```sh
-  for DIR in openldap/data openldap/config syslog-ng/log freeradius/log tftpd-hpa/log tftpd-hpa/tftpboot/configs tftpd-hpa/tftpboot/firmware /var/backups/koitohan; do
+  for DIR in openldap/data openldap/config syslog-ng/log freeradius/log tftpd-hpa/log tftpd-hpa/tftpboot/configs tftpd-hpa/tftpboot/incoming tftpd-hpa/tftpboot/firmware /var/backups/koitohan; do
     sudo rmdir "${DIR}/lost+found"
   done
   sudo touch openldap/config/.gitkeep syslog-ng/log/.gitkeep freeradius/log/.gitkeep tftpd-hpa/log/.gitkeep tftpd-hpa/tftpboot/firmware/.gitkeep
   sudo chown "$USER": syslog-ng/log tftpd-hpa/log /var/backups/koitohan
   sudo chmod 700 /var/backups/koitohan
   sudo chown -R 101:101 freeradius/log
-  sudo chown 1000:10001 tftpd-hpa/tftpboot/configs tftpd-hpa/tftpboot/firmware
-  sudo chmod 2770 tftpd-hpa/tftpboot/configs tftpd-hpa/tftpboot/firmware
+  sudo chown 1000:10001 tftpd-hpa/tftpboot/configs tftpd-hpa/tftpboot/incoming tftpd-hpa/tftpboot/firmware
+  sudo chmod 2770 tftpd-hpa/tftpboot/configs tftpd-hpa/tftpboot/incoming tftpd-hpa/tftpboot/firmware
   ```
 
   OpenLDAP gives its directories their owner when it starts. Check with `make host_check`, then put back the LDAP directory from a backup off the host with `bin/bootstrap.sh` (see [A new NVMe](backup.md#a-new-nvme)), and put the firmware back.

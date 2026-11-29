@@ -126,6 +126,8 @@ services:
     volumes:
       - ./tftpd-hpa/tftpboot/firmware:/tftpboot/firmware:ro
       - ./tftpd-hpa/tftpboot/configs:/tftpboot/configs
+      # takes uploads only: the image refuses downloads from it
+      - ./tftpd-hpa/tftpboot/incoming:/tftpboot/incoming
       - ./tftpd-hpa/log:/var/log/tftpd
     ports:
       - "0.0.0.0:69:69/udp"
@@ -164,6 +166,7 @@ services:
       - ./openssh/hostkeys:/etc/koitohan/hostkeys:ro
       - ./syslog-ng/log/Hosts:/logs/Hosts:ro
       - ./tftpd-hpa/tftpboot/configs:/tftpboot/configs
+      - ./tftpd-hpa/tftpboot/incoming:/tftpboot/incoming
       - ./tftpd-hpa/tftpboot/firmware:/tftpboot/firmware
     tmpfs:
       - /run:mode=755,size=1m

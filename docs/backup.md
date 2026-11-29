@@ -18,9 +18,9 @@ These are left out:
 
 - **The logs** (`syslog-ng/log/`, `freeradius/log/`, `tftpd-hpa/log/`). Koitohan is meant to run as a redundant pair, and the devices send their logs to both servers. The logs of a lost server are on the other one.
 - **`tftpd-hpa/tftpboot/firmware/`**. Firmware can be downloaded again from the vendors.
-- **`tftpd-hpa/tftpboot/configs/`**. It is where the devices and Koitohan pass configurations to each other, not where they are kept, and anyone who can reach TFTP can read it ([TFTP](tftp.md)). Keep the configurations you need somewhere else. As a result, the archive holds no configuration of a device, nor the secrets in them.
+- **`tftpd-hpa/tftpboot/configs/`**. It is where the devices and Koitohan pass configurations to each other, not where they are kept, and anyone who can reach TFTP can read it ([TFTP](tftp.md)). Keep the configurations you need somewhere else. Nor does it take `incoming/`, where the devices hand in what TFTP does not give back: keeping that history is not something Koitohan promises, the same as the logs. As a result, the archive holds no configuration of a device, nor the secrets in them.
 - **What `make` makes again**: the certificates in `CA/`, the LDIF files, the FreeRADIUS LDAP config, the device networks of syslog-ng and the logrotate config. The certificates are used only between the containers of the stack, so a new CA affects nothing outside.
-- **The steps done with `sudo`** on the Docker host, such as the image file of `configs/` and `/etc/fstab`. Do them again on a new host.
+- **The steps done with `sudo`** on the Docker host, such as the image files of `configs/` and `incoming/` and `/etc/fstab`. Do them again on a new host.
 
 ## Taking a backup
 

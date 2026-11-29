@@ -48,9 +48,9 @@ COPY update-users.sh /usr/local/sbin/koitohan-update-users
 # sources (tftpd-hpa/tftpboot/) are asked to have.
 RUN mkdir -m 700 /etc/koitohan \
  && mkdir /etc/koitohan/certs /etc/koitohan/hostkeys \
- && mkdir -p /logs/Hosts /tftpboot/configs /tftpboot/firmware \
- && chown 1000:10001 /tftpboot/configs /tftpboot/firmware \
- && chmod 2770 /tftpboot/configs /tftpboot/firmware \
+ && mkdir -p /logs/Hosts /tftpboot/configs /tftpboot/incoming /tftpboot/firmware \
+ && chown 1000:10001 /tftpboot/configs /tftpboot/incoming /tftpboot/firmware \
+ && chmod 2770 /tftpboot/configs /tftpboot/incoming /tftpboot/firmware \
  && mv /etc/passwd /etc/passwd.base \
  && mv /etc/group /etc/group.base \
  && ln -s /run/koitohan/passwd /etc/passwd \

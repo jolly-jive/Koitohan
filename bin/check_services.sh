@@ -288,26 +288,28 @@ else
       'docker compose logs tftpd-hpa'
   fi
 
-  # The directory under the image file is owned by root, so it shows
-  # when the image is not mounted, or was mounted after tftpd-hpa
-  # started.
-  OWNER=$(in_container tftpd-hpa stat -c '%u' /tftpboot/configs < /dev/null 2> /dev/null)
-  if [[ "${OWNER}" == "${TFTPD_UID}" ]]; then
-    ok "configs/: owned by ${TFTPD_UID}, in.tftpd can write"
-  else
-    ng "configs/: owned by ${OWNER:-unknown}, not ${TFTPD_UID}. Uploads fail." \
-      'When it is the image file of docs/tftp.md, mount it, then docker compose restart tftpd-hpa openssh.' \
-      'make host_check'
-  fi
+  # The directory under the image file or the logical volume is owned
+  # by root, so it shows when nothing is mounted, or was mounted after
+  # tftpd-hpa started.
+  for DIR in configs incoming; do
+    OWNER=$(in_container tftpd-hpa stat -c '%u' /tftpboot/${DIR} < /dev/null 2> /dev/null)
+    if [[ "${OWNER}" == "${TFTPD_UID}" ]]; then
+      ok "${DIR}/: owned by ${TFTPD_UID}, in.tftpd can write"
+    else
+      ng "${DIR}/: owned by ${OWNER:-unknown}, not ${TFTPD_UID}. Uploads fail." \
+        'When it is the image file of docs/tftp.md, mount it, then docker compose restart tftpd-hpa openssh.' \
+        'make host_check'
+    fi
 
-  PERCENT=$(use_percent "$(in_container tftpd-hpa df -P /tftpboot/configs < /dev/null 2> /dev/null)")
-  if [[ -z "${PERCENT}" ]]; then
-    ng 'configs/: df failed' 'docker compose exec tftpd-hpa df -P /tftpboot/configs'
-  elif (( PERCENT >= DISK_WARN_PERCENT )); then
-    warn "configs/: the filesystem is ${PERCENT}% full" 'See docs/tftp.md.'
-  else
-    ok "configs/: the filesystem is ${PERCENT}% full"
-  fi
+    PERCENT=$(use_percent "$(in_container tftpd-hpa df -P /tftpboot/${DIR} < /dev/null 2> /dev/null)")
+    if [[ -z "${PERCENT}" ]]; then
+      ng "${DIR}/: df failed" "docker compose exec tftpd-hpa df -P /tftpboot/${DIR}"
+    elif (( PERCENT >= DISK_WARN_PERCENT )); then
+      warn "${DIR}/: the filesystem is ${PERCENT}% full" 'See docs/tftp.md.'
+    else
+      ok "${DIR}/: the filesystem is ${PERCENT}% full"
+    fi
+  done
 fi
 
 ### openssh
