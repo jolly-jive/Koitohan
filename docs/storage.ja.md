@@ -22,6 +22,7 @@ NVMe の全体を LVM の1つの物理ボリュームにし、ボリュームグ
 | `radius`       | `freeradius/log`              |     2G |
 | `tftplog`      | `tftpd-hpa/log`               |     1G |
 | `configs`      | `tftpd-hpa/tftpboot/configs`  |     1G |
+| `incoming`     | `tftpd-hpa/tftpboot/incoming` |     1G |
 | `firmware`     | `tftpd-hpa/tftpboot/firmware` |     4G |
 | `backup`       | `/var/backups/koitohan`       |     2G |
 
@@ -29,7 +30,7 @@ NVMe の全体を LVM の1つの物理ボリュームにし、ボリュームグ
 
 - 設定(`.env`、`clients.conf`、`openssh/hostkeys/`、`openldap/peer/`)と、`make` が作るもの(`CA/` など)は SD カードに残します。新しい SD カードにはないので、[バックアップ](backup.ja.md)を取ってください。
 - `/var` のうち NVMe に置くのは、`/var/lib/docker` と `/var/log` だけです。`/var/lib/dpkg` のパッケージのデータベースは、SD カードのシステムと対になっています。
-- `configs/` には、[TFTP](tftp.ja.md#アップロード先の容量を制限する強く推奨) のイメージファイルの代わりに、論理ボリュームをマウントします。アップロードの総量は、論理ボリュームの大きさで制限されます。
+- `configs/` と `incoming/` には、[TFTP](tftp.ja.md#アップロード先の容量を制限する強く推奨) のイメージファイルの代わりに、論理ボリュームをマウントします。アップロードの総量は、それぞれの論理ボリュームの大きさで制限されます。
 - バックアップはリポジトリの外に置きます。リポジトリの `rm -rf` や `git clean -fdx` は、マウントポイントで止まらないので、バックアップを巻き込まないためです。NVMe も壊れることがあるので、ホストの外にも写しを置いてください。
 
 ## 稼働中の Koitohan を NVMe に移す
@@ -52,9 +53,10 @@ NVMe の全体を LVM の1つの物理ボリュームにし、ボリュームグ
    sudo lvcreate -L 2G   -n radius      koitohan
    sudo lvcreate -L 1G   -n tftplog     koitohan
    sudo lvcreate -L 1G   -n configs     koitohan
+   sudo lvcreate -L 1G   -n incoming    koitohan
    sudo lvcreate -L 4G   -n firmware    koitohan
    sudo lvcreate -L 2G   -n backup      koitohan
-   for LV in docker varlog ldap-data ldap-config syslog radius tftplog configs firmware backup; do
+   for LV in docker varlog ldap-data ldap-config syslog radius tftplog configs incoming firmware backup; do
      sudo mkfs.ext4 -q -L "${LV}" "/dev/koitohan/${LV}"
    done
    ```
@@ -98,6 +100,17 @@ NVMe の全体を LVM の1つの物理ボリュームにし、ボリュームグ
    copy_to varlog      /var/log
    ```
 
+   `incoming/` は新しいディレクトリで、写すものがありません。論理ボリュームに所有者とパーミッションを与え、マウントポイントを root の所有で作ります。
+
+   ```sh
+   sudo mount /dev/koitohan/incoming /mnt/koitohan \
+     && sudo rmdir /mnt/koitohan/lost+found \
+     && sudo chown 1000:10001 /mnt/koitohan \
+     && sudo chmod 2770 /mnt/koitohan
+   sudo umount /mnt/koitohan
+   sudo mkdir -p tftpd-hpa/tftpboot/incoming
+   ```
+
    `/var/lib/docker` は、写さずに空から始めても構いません(`copy_to` を飛ばします)。その場合は、次の `make up` で Docker がイメージをビルドし直し、取得し直します。`/var/log` は写してください。パッケージがインストールのときに中にディレクトリを作っていて、それを作り直すものはありません。
 
 5. 起動のときに論理ボリュームをマウントするようにします。まず、`/etc/fstab` の `configs.img` の行をコメントにします。**残さないでください。** `configs/` の行が2つあると、systemd は1つ目のイメージファイルをマウントし、論理ボリュームの行はジャーナルに一言残すだけで捨てます。`make host_check` が警告します。
@@ -122,6 +135,7 @@ NVMe の全体を LVM の1つの物理ボリュームにし、ボリュームグ
    /dev/koitohan/radius      ${R}/freeradius/log          ext4 ${OPTS} 0 2
    /dev/koitohan/tftplog     ${R}/tftpd-hpa/log           ext4 ${OPTS} 0 2
    /dev/koitohan/configs     ${R}/tftpd-hpa/tftpboot/configs  ext4 ${OPTS} 0 2
+   /dev/koitohan/incoming    ${R}/tftpd-hpa/tftpboot/incoming ext4 ${OPTS} 0 2
    /dev/koitohan/firmware    ${R}/tftpd-hpa/tftpboot/firmware ext4 ${OPTS} 0 2
    /dev/koitohan/backup      /var/backups/koitohan        ext4 ${OPTS} 0 2
    EOF
@@ -136,7 +150,7 @@ NVMe の全体を LVM の1つの物理ボリュームにし、ボリュームグ
    sudo mkdir -p /etc/systemd/system/docker.service.d
    sudo tee /etc/systemd/system/docker.service.d/koitohan-mounts.conf > /dev/null <<EOF
    [Unit]
-   RequiresMountsFor=/var/lib/docker ${R}/openldap/data ${R}/openldap/config ${R}/syslog-ng/log ${R}/freeradius/log ${R}/tftpd-hpa/log ${R}/tftpd-hpa/tftpboot/firmware
+   RequiresMountsFor=/var/lib/docker ${R}/openldap/data ${R}/openldap/config ${R}/syslog-ng/log ${R}/freeradius/log ${R}/tftpd-hpa/log ${R}/tftpd-hpa/tftpboot/firmware ${R}/tftpd-hpa/tftpboot/incoming
    EOF
    sudo systemctl daemon-reload
    ```
@@ -153,7 +167,7 @@ NVMe の全体を LVM の1つの物理ボリュームにし、ボリュームグ
 
    ```sh
    findmnt -n -o TARGET,SOURCE | grep koitohan
-   make host_check      # "OK storage: the data is on the NVMe" と "OK docker.service: waits for the mounts on 7 paths"
+   make host_check      # "OK storage: the data is on the NVMe" と "OK docker.service: waits for the mounts on 8 paths"
    make up
    bin/check_services.sh
    ```
@@ -173,6 +187,28 @@ ls -la /mnt/sd/srv/koitohan/openldap/data    # 以前の中身
 手順 4 のディレクトリの下を、それぞれ `sudo find /mnt/sd<パス> -mindepth 1 -delete` で消します。ただし、2つは残します。`tftpd-hpa/tftpboot/configs` は、root の所有の空のディレクトリのままにします([TFTP](tftp.ja.md#アップロード先の容量を制限する強く推奨))。`/var/log` はそのままにします。NVMe がないときにホストが使い、新しい NVMe に写す元にもなります。消す前に、パスを1つずつ確かめてください。最後に `sudo umount /mnt/sd` し、イメージファイルを消します(`sudo rm tftpd-hpa/configs.img`)。
 
 ディレクトリ自体は残してください。マウントポイントです。
+
+### NVMe に移したあとで `incoming/` を足す
+
+`incoming/`([TFTP](tftp.ja.md))ができる前に移した Koitohan には、その論理ボリュームがありません。作って、`/etc/fstab` と手順 6 の設定に足します。
+
+```sh
+R=$PWD
+sudo lvcreate -L 1G -n incoming koitohan
+sudo mkfs.ext4 -q -L incoming /dev/koitohan/incoming
+sudo mkdir -p tftpd-hpa/tftpboot/incoming
+echo "/dev/koitohan/incoming    ${R}/tftpd-hpa/tftpboot/incoming ext4 noatime,nodev,nosuid,noexec,nofail,x-systemd.device-timeout=10s 0 2" | sudo tee -a /etc/fstab
+sudo sed -i "/^RequiresMountsFor=/s|\$| ${R}/tftpd-hpa/tftpboot/incoming|" /etc/systemd/system/docker.service.d/koitohan-mounts.conf
+sudo systemctl daemon-reload
+sudo mount tftpd-hpa/tftpboot/incoming
+sudo rmdir tftpd-hpa/tftpboot/incoming/lost+found
+sudo chown 1000:10001 tftpd-hpa/tftpboot/incoming
+sudo chmod 2770 tftpd-hpa/tftpboot/incoming
+make up
+make host_check      # "OK docker.service: waits for the mounts on 8 paths"
+```
+
+`sed` は1回だけ実行します。実行するたびにパスが足されます。`make up` が、新しいマウントで tftpd-hpa と OpenSSH を作り直します。マウントの前に、この版ですでに作り直していた場合は、代わりに `docker compose restart tftpd-hpa openssh` を実行します。
 
 ### ジャーナルを残す
 
@@ -206,15 +242,15 @@ NVMe が壊れたときや、論理ボリュームがマウントされていな
 - 新しい NVMe: 論理ボリュームを作り(手順 1)、マウントします(`sudo mount -a`。手順 5 の行と手順 6 の設定は残っています)。`/var/log` は、SD カードの下のものを写します(「[移したあと](#移したあと)」。`/var/lib/docker` は空から始められます)。そのあと、手順 4 の写しなら保たれたはずのものを、リポジトリのディレクトリに与えます。
 
   ```sh
-  for DIR in openldap/data openldap/config syslog-ng/log freeradius/log tftpd-hpa/log tftpd-hpa/tftpboot/configs tftpd-hpa/tftpboot/firmware /var/backups/koitohan; do
+  for DIR in openldap/data openldap/config syslog-ng/log freeradius/log tftpd-hpa/log tftpd-hpa/tftpboot/configs tftpd-hpa/tftpboot/incoming tftpd-hpa/tftpboot/firmware /var/backups/koitohan; do
     sudo rmdir "${DIR}/lost+found"
   done
   sudo touch openldap/config/.gitkeep syslog-ng/log/.gitkeep freeradius/log/.gitkeep tftpd-hpa/log/.gitkeep tftpd-hpa/tftpboot/firmware/.gitkeep
   sudo chown "$USER": syslog-ng/log tftpd-hpa/log /var/backups/koitohan
   sudo chmod 700 /var/backups/koitohan
   sudo chown -R 101:101 freeradius/log
-  sudo chown 1000:10001 tftpd-hpa/tftpboot/configs tftpd-hpa/tftpboot/firmware
-  sudo chmod 2770 tftpd-hpa/tftpboot/configs tftpd-hpa/tftpboot/firmware
+  sudo chown 1000:10001 tftpd-hpa/tftpboot/configs tftpd-hpa/tftpboot/incoming tftpd-hpa/tftpboot/firmware
+  sudo chmod 2770 tftpd-hpa/tftpboot/configs tftpd-hpa/tftpboot/incoming tftpd-hpa/tftpboot/firmware
   ```
 
   OpenLDAP のディレクトリの所有者は、OpenLDAP が起動のときに整えます。`make host_check` で確かめ、ホストの外のバックアップから `bin/bootstrap.sh` で LDAP ディレクトリを戻し(「[NVMe を替えた](backup.ja.md#nvme-を替えた)」)、ファームウェアを置き直します。

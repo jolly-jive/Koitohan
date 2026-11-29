@@ -39,12 +39,13 @@ ssh -p 2222 alice@<ホスト>
 - 書き込めるのは、下の表で「読み書き」とした場所だけです。
 - 作業用の環境から機器などのほかのホストへ接続できるかどうかは、こいとはん管理者の設定によります(接続できない、SSH や `ping` だけ、より広く、など)。SSH で接続できる場合は、ローカルのポートフォワーディング(`ssh -J`、`ssh -L`)も、同じ範囲で使えます。そのほかのフォワーディングは使えません。syslog(514/tcp、514/udp)と TFTP(69/udp)は、どのホストに対しても使えません。`traceroute` も使えません。許されていない接続は、`Connection refused` か `Operation not permitted` ですぐに失敗します。
 
-| パス                  | 内容                             | admin    | operator | readonly |
-| --------------------- | -------------------------------- | -------- | -------- | -------- |
-| `/logs/Hosts/`        | 各機器の syslog                  | 読み取り | 読み取り | 読み取り |
-| `/tftpboot/firmware/` | 機器へ配布するファイル           | 読み書き | なし     | なし     |
-| `/tftpboot/configs/`  | 機器がアップロードしたコンフィグ | 読み書き | なし     | なし     |
-| `/tmp/`               | 作業用の置き場所(32MB)           | 読み書き | 読み書き | 読み書き |
+| パス                  | 内容                                | admin    | operator | readonly |
+| --------------------- | ----------------------------------- | -------- | -------- | -------- |
+| `/logs/Hosts/`        | 各機器の syslog                     | 読み取り | 読み取り | 読み取り |
+| `/tftpboot/firmware/` | 機器へ配布するファイル              | 読み書き | なし     | なし     |
+| `/tftpboot/configs/`  | 機器がアップロードしたコンフィグ    | 読み書き | なし     | なし     |
+| `/tftpboot/incoming/` | 機器が提出したもの(TFTP で読めない) | 読み書き | なし     | なし     |
+| `/tmp/`               | 作業用の置き場所(32MB)              | 読み書き | 読み書き | 読み書き |
 
 `/tmp/` の中身は、作業用の環境が作り直されると消えます。残したいものは手元に取り出してください。
 
@@ -68,7 +69,7 @@ scp -P 2222 'alice@<ホスト>:/logs/Hosts/192.0.2.1/192.0.2.1.log-2026-10-10.gz
 
 ## ファームウェアを配る、コンフィグを取り出す(admin のみ)
 
-`/tftpboot/firmware/` に置いたファイルを、機器が TFTP で取得します。機器がアップロードしたコンフィグは `/tftpboot/configs/` に入ります。
+`/tftpboot/firmware/` に置いたファイルを、機器が TFTP で取得します。機器がアップロードしたコンフィグは `/tftpboot/configs/` に入ります。`/tftpboot/incoming/` は、アップロードを受け取るだけで TFTP からは何も返さない場所で、定期的にバックアップするコンフィグなど、ほかの誰にも読ませたくないものを機器が送ってきます。
 
 ```sh
 # ファームウェアを置く
@@ -76,17 +77,20 @@ scp -P 2222 image.bin alice@<ホスト>:/tftpboot/firmware/
 
 # コンフィグのバックアップを手元に取り出す
 scp -P 2222 alice@<ホスト>:/tftpboot/configs/core-switch.cfg .
+scp -P 2222 'alice@<ホスト>:/tftpboot/incoming/core-switch-*' .
 ```
 
-機器からは、`firmware/<ファイル名>`、`configs/<ファイル名>` というパスで指定します。Cisco IOS での例:
+機器からは、`firmware/<ファイル名>`、`configs/<ファイル名>`、`incoming/<ファイル名>` というパスで指定します。Cisco IOS での例:
 
 ```
 copy running-config tftp://<ホスト>/configs/core-switch.cfg
+copy running-config tftp://<ホスト>/incoming/core-switch.cfg
 copy tftp://<ホスト>/firmware/image.bin flash:
 ```
 
 - 置いたファイルを機器が取得するには、「その他」の読み取り権限が要ります。0600 で置いたファイルは、`chmod 644` で直してください。
 - `configs/` のコンフィグは、読む、複製する、削除することができます。その場での書き換えはできません。
+- `incoming/` も同じです。機器は `incoming/` から取得できないので、機器にコンフィグを戻すときは、`configs/` に写して機器に取得させ、そのあと `configs/` から消してください。`incoming/` のファイルを定期的に消すものはありません。要らなくなったものは消してください。
 - 転送はバイナリモードで行ってください。
 
 ## パスワードを変える

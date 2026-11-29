@@ -104,8 +104,9 @@ services:
       # Read-only as in compose.yaml, which the test checks on its own.
       - ./tests/generated/tftpboot/firmware:/tftpboot/firmware:ro
       # an empty volume, which the test gives the ownership and the mode
-      # of configs on the Docker host (docs/tftp.md)
+      # of configs and incoming on the Docker host (docs/tftp.md)
       - /tftpboot/configs
+      - /tftpboot/incoming
       # keeps the test out of tftpd-hpa/log
       - /var/log/tftpd
     ports: !reset []
@@ -122,6 +123,7 @@ services:
       - ./tests/generated/syslog-ng/log/Hosts:/logs/Hosts:ro
       # empty volumes with the ownership the image gives these directories
       - /tftpboot/configs
+      - /tftpboot/incoming
       - /tftpboot/firmware
       - ./tests/sshd_test.conf:/etc/ssh/sshd_config.d/test.conf:ro
       - ./tests/generated/CA/default-ca.pem:/etc/koitohan/certs/ca.crt:ro

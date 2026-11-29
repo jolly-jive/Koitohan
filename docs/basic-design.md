@@ -202,10 +202,12 @@ Raspberry Pi 5 を Docker ホストとして利用し、
   ├── tftpd-hpa/
   │     ├── build/         ← イメージの Dockerfile
   │     ├── configs.img    ← configs/ にマウントするループバックイメージ（9.1 節のレイアウトでは LV に替える）
+  │     ├── incoming.img   ← incoming/ にマウントするループバックイメージ（同上）
   │     ├── log/           ← 転送の記録
   │     └── tftpboot/
   │           ├── firmware/
-  │           └── configs/
+  │           ├── configs/
+  │           └── incoming/  ← 受け取り専用（TFTP から読み出せない。6.3 節）
   ├── openssh/
   │     ├── build/         ← イメージの Dockerfile
   │     └── hostkeys/      ← 生成した sshd のホスト鍵

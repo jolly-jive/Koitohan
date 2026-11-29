@@ -1,0 +1,11 @@
+# The rules of in.tftpd --map-file, tried on the file name of each
+# request as the device sent it.
+#
+# incoming/ takes uploads and gives nothing back: a download (G, RRQ)
+# under it is refused (a). The file name may start with any number of
+# "/" and "./" (incoming/x, /incoming/x, ./incoming/x, //incoming/x).
+# A download with ".." in its path is refused as well: with --secure,
+# in.tftpd does not refuse it by itself, and configs/../incoming/x would
+# reach incoming/ inside the root.
+Ga ^(.*/)?[.][.](/|$)
+Ga ^[/.]*incoming/

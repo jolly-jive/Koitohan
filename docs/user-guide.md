@@ -39,12 +39,13 @@ ssh -p 2222 alice@<host>
 - You can write only where the table below says "read and write".
 - Whether you can connect from the working environment to other hosts, such as the devices, depends on how the Koitohan administrators set it up: not at all, only over SSH and/or with `ping`, or more widely. Where SSH goes out, local port forwarding (`ssh -J`, `ssh -L`) is available as well, to the same places. Other kinds of forwarding are not. Syslog (514/tcp, 514/udp) and TFTP (69/udp) cannot be used toward any host, and `traceroute` is not available. A connection that is not allowed fails at once with `Connection refused` or `Operation not permitted`.
 
-| Path                  | Content                              | admin          | operator       | readonly       |
-| --------------------- | ------------------------------------ | -------------- | -------------- | -------------- |
-| `/logs/Hosts/`        | Syslog from each device              | read           | read           | read           |
-| `/tftpboot/firmware/` | Files distributed to devices         | read and write | none           | none           |
-| `/tftpboot/configs/`  | Configurations that devices uploaded | read and write | none           | none           |
-| `/tmp/`               | Scratch space (32MB)                 | read and write | read and write | read and write |
+| Path                  | Content                                      | admin          | operator       | readonly       |
+| --------------------- | -------------------------------------------- | -------------- | -------------- | -------------- |
+| `/logs/Hosts/`        | Syslog from each device                      | read           | read           | read           |
+| `/tftpboot/firmware/` | Files distributed to devices                 | read and write | none           | none           |
+| `/tftpboot/configs/`  | Configurations that devices uploaded         | read and write | none           | none           |
+| `/tftpboot/incoming/` | What devices handed in, unreadable over TFTP | read and write | none           | none           |
+| `/tmp/`               | Scratch space (32MB)                         | read and write | read and write | read and write |
 
 What is in `/tmp/` is lost when the working environment is made again. Copy out what you want to keep.
 
@@ -68,7 +69,7 @@ scp -P 2222 'alice@<host>:/logs/Hosts/192.0.2.1/192.0.2.1.log-2026-10-10.gz' .
 
 ## Handing out firmware and taking out configurations (admin only)
 
-The devices download over TFTP the files you put in `/tftpboot/firmware/`. The configurations that the devices upload land in `/tftpboot/configs/`.
+The devices download over TFTP the files you put in `/tftpboot/firmware/`. The configurations that the devices upload land in `/tftpboot/configs/`, or in `/tftpboot/incoming/`, which takes uploads and gives nothing back over TFTP: the devices send there what no one else should read, such as the configurations they back up on a schedule.
 
 ```sh
 # put a firmware image in place
@@ -76,17 +77,20 @@ scp -P 2222 image.bin alice@<host>:/tftpboot/firmware/
 
 # copy a configuration backup to your computer
 scp -P 2222 alice@<host>:/tftpboot/configs/core-switch.cfg .
+scp -P 2222 'alice@<host>:/tftpboot/incoming/core-switch-*' .
 ```
 
-Devices refer to files as `firmware/<file>` and `configs/<file>`. An example on Cisco IOS:
+Devices refer to files as `firmware/<file>`, `configs/<file>` and `incoming/<file>`. An example on Cisco IOS:
 
 ```
 copy running-config tftp://<host>/configs/core-switch.cfg
+copy running-config tftp://<host>/incoming/core-switch.cfg
 copy tftp://<host>/firmware/image.bin flash:
 ```
 
 - A device can download a file you put only if others may read it. Fix a file you put with mode 0600 with `chmod 644`.
 - You can read, copy and delete the configurations in `configs/`. You cannot change them in place.
+- The same goes for `incoming/`. A device cannot download from it: to give a configuration back to a device, copy it to `configs/`, let the device download it, then delete it from `configs/`. Nothing deletes the files in `incoming/` on a schedule; delete the ones you no longer need.
 - Transfer in binary mode.
 
 ## Changing your password

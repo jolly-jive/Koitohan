@@ -6,6 +6,7 @@ RUN apk add --no-cache tftp-hpa nftables setpriv tzdata \
 
 COPY entrypoint.sh /entrypoint.sh
 COPY syslog.conf /etc/syslog.conf
+COPY tftpd.remap /etc/tftpd.remap
 
 EXPOSE 69/udp
 
