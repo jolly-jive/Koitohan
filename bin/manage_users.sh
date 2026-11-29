@@ -1,7 +1,7 @@
 #!/bin/bash
 #
 # Manages the users of Koitohan: add, delete, change the role, set a new
-# password, unlock.
+# password, unlock, list.
 #
 # Runs on the Docker host and works inside the containers: LDAP goes
 # through ldapi:/// of openldap, the passwords are judged by pwqcheck of
@@ -48,6 +48,7 @@ usage: ${0##*/} add <user> <role> [<full name>]
        ${0##*/} role <user> <role>
        ${0##*/} passwd <user>
        ${0##*/} unlock <user>
+       ${0##*/} list
 
 roles: ${ROLES[*]}
 EOF
@@ -356,6 +357,130 @@ function cmd_unlock() {
   echo "unlocked ${USER}"
 }
 
+# "YYYYmmddHHMMSS[.frac]Z" to seconds since the epoch
+function generalized_time_to_epoch() {
+  local T=${1}
+
+  [[ "${T}" =~ ^[0-9]{14} ]] || return 1
+  date -u -d "${T:0:4}-${T:4:2}-${T:6:2} ${T:8:2}:${T:10:2}:${T:12:2}" +%s 2> /dev/null
+}
+
+# "<pwdLockoutDuration> <pwdFailureCountInterval>" of a policy. Empty
+# when the policy cannot be read.
+function policy_of() {
+  local OUT
+
+  OUT=$(ldap_search -b "${1}" -s base pwdLockoutDuration pwdFailureCountInterval 2> /dev/null) || return 0
+  echo "$(values_of pwdLockoutDuration <<< "${OUT}") $(values_of pwdFailureCountInterval <<< "${OUT}")"
+}
+
+# One line for one user. Reads the attributes that cmd_list collects.
+# The role is the weakest one, as FreeRADIUS and koitohan-update-users
+# take it (the same order as update-users.sh), with the others after it.
+function list_line() {
+  local -a ROLE_ORDER=(readonly operator admin)
+  local ROLE EFFECTIVE='' OTHERS='' PASS_COLUMN LOCK='-' FAILURES=0
+  local POLICY DURATION WINDOW LOCKED_AT T
+
+  for ROLE in "${ROLE_ORDER[@]}"; do
+    [[ " ${U_ROLES} " == *" ${ROLE} "* ]] || continue
+    if [[ -z "${EFFECTIVE}" ]]; then
+      EFFECTIVE=${ROLE}
+    else
+      OTHERS+=",${ROLE}"
+    fi
+  done
+  [[ -n "${OTHERS}" ]] && EFFECTIVE+=" (also ${OTHERS#,})"
+
+  PASS_COLUMN=${U_SCHEMES# }
+  PASS_COLUMN=${PASS_COLUMN// /,}
+
+  POLICY=${DEFAULT_POLICY_VALUES}
+  [[ -n "${U_POLICY}" && "${U_POLICY,,}" != "${DEFAULT_POLICY,,}" ]] && POLICY=$(policy_of "${U_POLICY}")
+  read -r DURATION WINDOW <<< "${POLICY}"
+  for T in ${U_FAILURES}; do
+    if [[ "${WINDOW:-0}" -gt 0 ]]; then
+      T=$(generalized_time_to_epoch "${T}") || continue
+      [[ $((T + WINDOW)) -gt ${NOW} ]] || continue
+    fi
+    FAILURES=$((FAILURES + 1))
+  done
+
+  # the rules of ppolicy: 000001010000Z, or a duration of 0, is a lock
+  # that only unlock ends; otherwise the lock ends when the time is over
+  if [[ -n "${U_LOCKED}" ]]; then
+    if [[ "${U_LOCKED}" == '000001010000Z' || "${DURATION}" == '0' ]]; then
+      LOCK='yes'
+    elif [[ -z "${DURATION}" ]] || ! LOCKED_AT=$(generalized_time_to_epoch "${U_LOCKED}"); then
+      LOCK="since ${U_LOCKED}"
+    elif [[ $((LOCKED_AT + DURATION)) -gt ${NOW} ]]; then
+      LOCK="until $(date -d "@$((LOCKED_AT + DURATION))" '+%F %T')"
+    fi
+  fi
+
+  printf '%-16s %-7s %-30s %-25s %-8s %-10s %s\n' \
+    "${U_UID}" "${U_UID_NUMBER:--}" "${EFFECTIVE:--}" "${LOCK}" "${FAILURES}" "${PASS_COLUMN:-none}" "${U_CN}"
+}
+
+# Every user under ou=People, with the role, the lock, the failures that
+# still count, and the scheme of each password. The hashes are not shown.
+function cmd_list() {
+  local OUT LINE ATTR VALUE ROLES_LOWER
+  local U_UID U_UID_NUMBER U_CN U_ROLES U_SCHEMES U_LOCKED U_FAILURES U_POLICY
+  local -a LINES=()
+
+  NOW=$(date +%s)
+  ROLES_LOWER=${ROLES_DN,,}
+  OUT=$(ldap_search -b cn=config '(objectClass=olcPPolicyConfig)' olcPPolicyDefault) \
+    || die 'could not search the LDAP directory'
+  DEFAULT_POLICY=$(values_of olcPPolicyDefault <<< "${OUT}" | head -n 1)
+  DEFAULT_POLICY_VALUES=''
+  [[ -n "${DEFAULT_POLICY}" ]] && DEFAULT_POLICY_VALUES=$(policy_of "${DEFAULT_POLICY}")
+  OUT=$(ldap_search -b "${PEOPLE_DN}" -s one '(objectClass=*)' \
+        uid uidNumber cn memberOf userPassword pwdAccountLockedTime pwdFailureTime pwdPolicySubentry) \
+    || die 'could not search the LDAP directory'
+
+  printf '%-16s %-7s %-30s %-25s %-8s %-10s %s\n' USER UID ROLE LOCKED FAILURES PASSWORD NAME
+  U_UID='' U_UID_NUMBER='' U_CN='' U_ROLES='' U_SCHEMES='' U_LOCKED='' U_FAILURES='' U_POLICY=''
+  # the blank line at the end closes the last entry
+  while IFS= read -r LINE; do
+    if [[ -z "${LINE}" ]]; then
+      [[ -n "${U_UID}" ]] && LINES+=("$(list_line)")
+      U_UID='' U_UID_NUMBER='' U_CN='' U_ROLES='' U_SCHEMES='' U_LOCKED='' U_FAILURES='' U_POLICY=''
+      continue
+    fi
+    ATTR=${LINE%%:*}
+    if [[ "${LINE}" == "${ATTR}:: "* ]]; then
+      VALUE=$(base64 -d <<< "${LINE#"${ATTR}":: }" 2> /dev/null | tr -d '\0')
+    else
+      VALUE=${LINE#"${ATTR}": }
+    fi
+    case ${ATTR} in
+      uid)                  [[ -z "${U_UID}" ]] && U_UID=${VALUE} ;;
+      uidNumber)            U_UID_NUMBER=${VALUE} ;;
+      cn)                   [[ -z "${U_CN}" ]] && U_CN=${VALUE//$'\n'/ } ;;
+      memberOf)
+        # the same match as update-users.sh: cn=<role>,ou=Roles,<suffix>
+        VALUE=${VALUE,,}
+        VALUE=${VALUE#cn=}
+        [[ "${VALUE}" == "${VALUE%%,*},${ROLES_LOWER}" ]] && U_ROLES+=" ${VALUE%%,*}" ;;
+      # only the scheme in braces: the rest is the hash
+      userPassword)
+        if [[ "${VALUE}" =~ ^\{([A-Za-z0-9._-]+)\} ]]; then
+          U_SCHEMES+=" ${BASH_REMATCH[1]^^}"
+        else
+          U_SCHEMES+=' cleartext'
+        fi ;;
+      pwdAccountLockedTime) U_LOCKED=${VALUE} ;;
+      pwdFailureTime)       U_FAILURES+=" ${VALUE}" ;;
+      pwdPolicySubentry)    U_POLICY=${VALUE} ;;
+    esac
+  done <<< "${OUT}"$'\n'
+
+  [[ ${#LINES[@]} -gt 0 ]] && printf '%s\n' "${LINES[@]}" | sort
+  return 0
+}
+
 [[ $# -ge 1 ]] || usage
 COMMAND=${1}
 shift
@@ -366,5 +491,6 @@ case ${COMMAND} in
   role)   [[ $# -eq 2 ]] || usage; cmd_role "$@" ;;
   passwd) [[ $# -eq 1 ]] || usage; cmd_passwd "$@" ;;
   unlock) [[ $# -eq 1 ]] || usage; cmd_unlock "$@" ;;
+  list)   [[ $# -eq 0 ]] || usage; cmd_list ;;
   *)      usage ;;
 esac
