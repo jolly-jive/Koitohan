@@ -67,3 +67,5 @@ The default driver of Docker (`json-file`) keeps logs without limit unless you s
 ```
 
 Other choices are `local`, which rotates by default, and `json-file` with `max-size` and `max-file`. The change applies to the containers created after Docker has restarted.
+
+Raspberry Pi OS keeps the journal in memory (`Storage=volatile`, to spare the SD card), so with `journald` the logs of the containers are lost when the host restarts. To keep them, see [Keep the journal](storage.md#keep-the-journal) in Data on the NVMe. On the SD card, that adds writes to it.

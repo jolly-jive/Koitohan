@@ -10,7 +10,7 @@
 
 ### 9.1 ストレージの構成（SD カードと NVMe）
 
-2026-11-28 に決定。`bin/check_host.sh` の確認と `bin/backup.sh` は実装した（2026-11-29）。運用ガイドの手順と、8 節の `bin/bootstrap.sh` はまだ。
+2026-11-28 に決定。`bin/check_host.sh` の確認、`bin/backup.sh`、運用ガイド（`docs/storage.md`）は実装した（2026-11-29）。8 節の `bin/bootstrap.sh` はまだ。
 
 **目的**
 
@@ -86,7 +86,8 @@ NVMe の全体を1つの PV とし、VG を1つ作る（名前は `koitohan`）�
 `/var` の全体ではなく、書き込みの多い `/var/lib/docker`（イメージとコンテナ）と `/var/log`（journald。このホストではコンテナの標準出力のログも journald に入る。6.4 節）だけを NVMe に置く。
 
 - `/var/lib/dpkg` と `/var/lib/apt` には、パッケージのデータベースがある。SD カードの `/usr` などと対になっていて、新しいイメージを焼いた SD カードに以前の `/var` を組み合わせると、食い違って `apt` が壊れる。
-- `/var/lib/docker` と `/var/log` は、空から始めても Docker と journald が作り直す。焼き直したあとに以前の中身と組み合わせても、困らない。初回の起動で SD カードから写す手順も要らない。
+- `/var/lib/docker` は、空から始めても Docker が作り直す。`/var/log` は、journald のファイルは作り直されるが、パッケージがインストールのときに作ったディレクトリ（`apt/` など）は作り直されないので、移すときは写す（2026-11-29 に改めた。以前は、どちらも空から始められるとしていた）。どちらも、焼き直したあとに以前の中身と組み合わせても困らない。
+- Raspberry Pi OS の journald は既定で `Storage=volatile`（ジャーナルをメモリに置く。SD カードを守るため）なので、`/var/log` を NVMe に置いたら `Storage=persistent` に切り替える（6.4 節）。
 
 **マウントされないまま起動したとき**
 
@@ -137,15 +138,16 @@ end                                  // どれもマウントポイントでな�
 - 2 の確認の対象は、マウントが外れたまま Docker が起動すると困るパスに限る。上の表のうち、`openldap/data`、`openldap/config`（空の LDAP ディレクトリが作られる）、`syslog-ng/log`、`freeradius/log`、`tftpd-hpa/log`、`tftpd-hpa/tftpboot/firmware`、`tftpd-hpa/tftpboot/incoming`（書き込みが SD カードに落ちて、マウントし直すと見えなくなる。`freeradius/log` は所有者が root になり、ログインがすべて拒否される）、`/var/lib/docker`（イメージとコンテナがない状態で Docker が起動する）である。
 - 次のパスは 2 の対象にしない。`tftpd-hpa/tftpboot/configs`（下のディレクトリが root の所有なので、アップロードが失敗する側に倒れる。いまの `configs.img` の環境でもマウントポイントだが、NG にはしない）、`/var/log`（journald のもので、Docker の起動の順序とは関係がない。サーバでは別のパーティションにすることも多く、NG にすると誤った警告になる）、`/var/backups/koitohan`（スタックの起動には使わない）。9.1 節のレイアウトでは、これらを `RequiresMountsFor=` に並べても構わない。
 - 既存の確認も、LV に合わせて直す。`configs/` は、イメージファイル（ループバック）に限らず、それだけのファイルシステムがマウントされていれば OK とする（別のファイルシステムのディレクトリを bind マウントしたもの（`FSROOT` が `/` でない）だけを WARN にする）。`freeradius/log/` の所有者の確認は `lost+found` を除く。バインドマウントの元の確認（root の所有の空のディレクトリは、Docker が作ったものとみなす）は、マウントポイントを除く。作ったばかりの LV は、root の所有で空だからである。
+- `/etc/fstab` に同じマウントポイントの行が複数あれば WARN にする（2026-11-29 に足した）。systemd は1つ目の行からマウントの単位を作り、ほかの行はジャーナルに一言残すだけで捨てる。本番の移行で `configs.img` の行が残り、LV の代わりにイメージファイルがマウントされたまま動いていた（1 の WARN で気づいた）。対象は fstab の全体で、Koitohan のパスに限らない。
 - 運用の手順を変えたら、このスクリプトも揃える（直下の `CLAUDE.md` の決まり）。
 
 **稼働中の Koitohan からの移行**
 
-手順は運用ガイドに書く（まだない）。要点は次のとおり。
+手順は運用ガイド（`docs/storage.md`）にある。要点は次のとおり。
 
 - スタックと Docker を止めてから写す。データを写すあいだに書き込まれないようにする。
 - 各ディレクトリの中身を、所有者とパーミッションを保ったまま、対応する LV に写す。`configs/` は `configs.img` の中身を写し、`/etc/fstab` の `configs.img` の行を LV の行に置き換える。
-- `/var/lib/docker` と `/var/log` は、写すか空から始めるかを選べる（上の「`/var` の範囲」）。
+- `/var/lib/docker` は、写すか空から始めるかを選べる。`/var/log` は写す（上の「`/var` の範囲」）。
 - 写したあとで `make host_check` と `bin/check_services.sh` で確かめる。
 
 **採らなかった案**

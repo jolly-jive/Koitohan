@@ -210,6 +210,7 @@ TFTP には認証がなく、69/udp に到達できる相手は誰でも `config
 - ログドライバのオプションは、ドライバごとに異なる。たとえば `max-size` を `journald` に渡すと、コンテナが起動しない（`unknown log opt 'max-size' for journald log driver`）。共通の `logging:` を書くには、ドライバも固定することになる。
 - ドライバを固定すると、Docker ホストの設定（`/etc/docker/daemon.json`）を上書きする。ホストのログをどこに集めるかは、ホストごとに決めることである。
 - 検証環境は `journald` を使っている。上限は journald が管理し、`docker compose logs` でも `journalctl CONTAINER_NAME=<コンテナ名>` でも読める。
+- Raspberry Pi OS の journald は、SD カードを守るため、既定でジャーナルをメモリに置く（`Storage=volatile`）。このままでは、再起動でコンテナのログも消える。9.1 節のレイアウトでは `/var/log` が NVMe にあるので、ファイルに残す（`Storage=persistent`。手順は `docs/storage.md`）。
 - Docker の既定の `json-file` は、指定しないかぎりローテーションしない。この場合は、`daemon.json` でドライバを `local` か `journald` に変えるか、`json-file` に `max-size` と `max-file` を指定する。運用ガイド（`docs/logs.md`）に記載する。
 
 **課題**
