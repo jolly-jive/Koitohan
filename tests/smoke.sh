@@ -2046,10 +2046,69 @@ check_users 'backup' 'deleted smoke02' '' delete smoke02
 OUT=$("${STACK[@]}" bin/restore_ldap.sh "${ARCHIVE}" 2>&1 < /dev/null)
 check_found 'restore' 'running' 'is not empty' "${OUT}"
 
-# the container goes with its anonymous volumes, and restore_ldap.sh
-# makes it again
+# bin/bootstrap.sh puts the settings into a repository of its own
+# (KOITOHAN_BOOTSTRAP_ROOT), and sees the LDAP directory through the
+# openldap container of the test stack or, with none, in that
+# repository. The mounts it checks are those of the Docker host. The
+# empty archive of -k above is not a backup, and is left out.
+BOOT_ROOT="${KOITOHAN_GENERATED_ROOT}/bootstrap"
+BOOT=(env KOITOHAN_BOOTSTRAP_ROOT="${BOOT_ROOT}" "${STACK[@]}" bin/bootstrap.sh "${BACKUP_DIR}")
+SETTINGS=(.env freeradius/config/clients.conf openssh/hostkeys)
+
+# 1: all there, nothing done
+rm -rf "${BOOT_ROOT}" && mkdir -p "${BOOT_ROOT}"
+tar -x -p -z -f "${ARCHIVE}" -C "${BOOT_ROOT}" "${SETTINGS[@]}"
+OUT=$("${BOOT[@]}" 2>&1 < /dev/null)
+check_found 'bootstrap' 'not a backup' 'not a backup, left out' "${OUT}"
+check_found 'bootstrap' 'state 1' 'nothing is changed in state 1' "${OUT}"
+
+# 3: a new SD card, and make run before it: no .env, clients.conf of
+# the sample. Each comes from the newest archive, the one in its place
+# is kept, and the LDAP directory is left alone.
+rm -rf "${BOOT_ROOT}" && mkdir -p "${BOOT_ROOT}/freeradius/config"
+cp freeradius/config/clients.conf.sample "${BOOT_ROOT}/freeradius/config/clients.conf"
+OUT=$(printf 'y\nyes\n' | "${BOOT[@]}" 2>&1)
+check_found 'bootstrap' 'sample' 'the same as clients.conf.sample' "${OUT}"
+WHY=''
+grep -q -F 'State 3:' <<< "${OUT}" || WHY="${WHY} (state)"
+grep -q -F 'load the LDAP' <<< "${OUT}" && WHY="${WHY} (LDAP)"
+for ITEM in .env freeradius/config/clients.conf openssh/hostkeys/ssh_host_ed25519_key; do
+  tar -x -O -z -f "${ARCHIVE}" "${ITEM}" | cmp -s - "${BOOT_ROOT}/${ITEM}" || WHY="${WHY} ${ITEM}"
+done
+# backup.sh took .env of the repository with its mode
+[[ "$(stat -c '%a' "${BOOT_ROOT}/.env")" == "$(stat -c '%a' .env)" ]] || WHY="${WHY} (mode of .env)"
+KEPT=("${BOOT_ROOT}"/freeradius/config/clients.conf.bootstrap-*)
+cmp -s "${KEPT[0]}" freeradius/config/clients.conf.sample || WHY="${WHY} (kept)"
+# only what was there is kept
+[[ -z "$(find "${BOOT_ROOT}" -name '*.bootstrap-*' ! -name 'clients.conf.bootstrap-*')" ]] || WHY="${WHY} (kept what was not there)"
+[[ -z "${WHY}" ]] && OUT='put back'
+check_found 'bootstrap' 'state 3' 'put back' "${OUT}"
+
+# the container goes with its anonymous volumes
 "${COMPOSE[@]}" rm -s -f -v openldap > /dev/null 2>&1
-OUT=$("${STACK[@]}" bin/restore_ldap.sh "${ARCHIVE}" 2>&1 < /dev/null)
+
+# 4: a new host. The archive has to be the only one in bootstrap/.
+BOOT_DIR="${BACKUP_DIR}/bootstrap"
+rm -rf "${BOOT_ROOT}" && mkdir -p "${BOOT_ROOT}" "${BOOT_DIR}"
+cp -p "${ARCHIVE}" "${BOOT_DIR}/"
+touch "${BOOT_DIR}/another.tar.gz"
+OUT=$(printf 'yes\n' | "${BOOT[@]}" 2>&1)
+check_found 'bootstrap' 'two' 'exactly one archive' "${OUT}"
+rm -f "${BOOT_DIR}/another.tar.gz"
+OUT=$(printf 'yes\n' | "${BOOT[@]}" 2>&1)
+WHY=''
+grep -q -F 'State 4:' <<< "${OUT}" || WHY="${WHY} (state)"
+for ITEM in .env freeradius/config/clients.conf openssh/hostkeys/ssh_host_ed25519_key; do
+  tar -x -O -z -f "${ARCHIVE}" "${ITEM}" | cmp -s - "${BOOT_ROOT}/${ITEM}" || WHY="${WHY} ${ITEM}"
+done
+[[ -z "${WHY}" ]] && OUT="${OUT}"$'\n''settings put back'
+check_found 'bootstrap' 'state 4' 'settings put back' "${OUT}"
+check_found 'bootstrap' 'state 4' 'Next: make, then' "${OUT}"
+
+# 2, the second run of 4: the LDAP directory, by restore_ldap.sh, which
+# makes the openldap container again
+OUT=$(printf 'yes\n' | "${BOOT[@]}" 2>&1)
+check_found 'bootstrap' 'state 2' 'State 2:' "${OUT}"
 check_found 'restore' 'ldap' 'restored the LDAP directory' "${OUT}"
 
 # FreeRADIUS does not get over the change of openldap (README), so it is
@@ -2227,6 +2286,10 @@ on_ldap openldap 'ldapdelete -Q -Y EXTERNAL -H ldapi:/// "uid=smoke03,ou=People,
 check_pair_same 'before restore'
 "${COMPOSE[@]}" stop openldap-b > /dev/null 2>&1
 "${COMPOSE[@]}" rm -s -f -v openldap > /dev/null 2>&1
+# bin/bootstrap.sh leaves a host of a pair to receive, and loads nothing
+# (restore_ldap.sh below would refuse a directory that is not empty)
+OUT=$(printf 'yes\n' | OPENLDAP_PEER_ADDRESS="${PEER_ADDRESS}" "${BOOT[@]}" 2>&1)
+check_found 'pair restore' 'bootstrap' 'is one of a pair' "${OUT}"
 OUT=$(OPENLDAP_PEER_ADDRESS="${PEER_ADDRESS}" "${STACK[@]}" bin/restore_ldap.sh "${PAIR_ARCHIVE}" 2>&1 < /dev/null)
 check_found 'pair restore' 'note' 'This host is one of a pair' "${OUT}"
 "${COMPOSE[@]}" rm -s -f -v openldap-b > /dev/null 2>&1

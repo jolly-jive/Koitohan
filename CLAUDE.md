@@ -24,7 +24,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 | `syslog-ng/CLAUDE.md` | ログのパスと時刻 | `scripts/generate_device_networks.sh` |
 | `tftpd-hpa/CLAUDE.md` | イメージ、転送の記録、書き込みの制限 | `compose.yaml` の `ulimits`、`docs/tftp.md` |
 | `chrony/CLAUDE.md` | 時刻の配布(任意のサービス) | `compose.yaml` の `container_name`、`bin/check_host.sh` |
-| `bin/CLAUDE.md` | ユーザーの管理、バックアップと復元、稼働の確認 | `docs/backup.md`、`docs/monitoring.md` |
+| `bin/CLAUDE.md` | ユーザーの管理、バックアップと復元、SD カードや NVMe を替えたとき(`bootstrap.sh`)、稼働の確認 | `docs/backup.md`、`docs/monitoring.md`、`Makefile` の `.env` の規則 |
 | `tests/CLAUDE.md` | スモークテストの構成、確認の順序、確認を足すときの決まり | すべてのサービス |
 
 複数のディレクトリにまたがる注意(「A を変えたら B も揃える」の形で、A がそのディレクトリの外にあるもの)は、このファイルに書く。新しい注意を足すときも、この基準で置き場所を決める。
@@ -48,7 +48,8 @@ docker compose run --rm --no-deps freeradius radiusd -XC   # FreeRADIUS 設定�
 docker compose build openldap freeradius tftpd-hpa openssh chrony   # openldap/build/、freeradius/build/、tftpd-hpa/build/、openssh/build/、chrony/build/ を変更したらビルドし直す(初回は up が自動でビルドする。chrony は名前を指定すれば profile なしでビルドできる)
 docker compose exec openssh koitohan-update-users   # LDAP のユーザーとロールの変更を、SSH のログインに反映する
 bin/manage_users.sh add|delete|role|passwd|unlock <ユーザー> ...   # ユーザーの管理(稼働中のスタックの LDAP を書き換える)
-bin/backup.sh [-k 個数] <ディレクトリ>   # 稼働中のスタックのバックアップ(1つの tar.gz、0600。-k で古いものを消す)
+bin/backup.sh [-k 個数] [ディレクトリ]   # 稼働中のスタックのバックアップ(1つの tar.gz、0600。-k で古いものを消す。既定は /var/backups/koitohan)
+bin/bootstrap.sh [ディレクトリ]   # SD カードや NVMe を替えたあと、欠けている設定か LDAP ディレクトリをバックアップから戻す(確認のあとで。.env がないときに make が案内する)
 bin/restore_ldap.sh <アーカイブ>   # バックアップの LDAP ディレクトリを、空の OpenLDAP の永続データに読み込む(起動はしない。あとで make up)
 bin/check_services.sh [-q]   # 稼働中のスタックの各サービスを、コンテナの中から実際に使って確かめる(sudo を使わず、何も変えない。-q は NG と WARN だけ)
 ```

@@ -10,7 +10,7 @@
 
 ### 9.1 ストレージの構成（SD カードと NVMe）
 
-2026-11-28 に決定。`bin/check_host.sh` の確認、`bin/backup.sh`、運用ガイド（`docs/storage.md`）は実装した（2026-11-29）。8 節の `bin/bootstrap.sh` はまだ。
+2026-11-28 に決定。`bin/check_host.sh` の確認、`bin/backup.sh`、運用ガイド（`docs/storage.md`）、8 節の `bin/bootstrap.sh` は実装した（2026-11-29）。
 
 **目的**
 
