@@ -7,7 +7,7 @@ tftpd-hpa serves `tftpd-hpa/tftpboot/` as the TFTP root. It holds two directorie
 | Directory                      | Purpose                                           | What devices can do |
 | ------------------------------ | ------------------------------------------------- | ------------------- |
 | `tftpd-hpa/tftpboot/firmware/` | Files you distribute to devices, such as firmware | Download only       |
-| `tftpd-hpa/tftpboot/configs/`  | Configuration backups that devices upload         | Download and upload |
+| `tftpd-hpa/tftpboot/configs/`  | Configurations devices upload or download         | Download and upload |
 
 Put the files to distribute into `firmware/` on the Docker host. The users with the role `admin` can log in to the OpenSSH container over SSH, put files in `/tftpboot/firmware/` and take out configurations from `/tftpboot/configs/` (see the [user guide](user-guide.md#handing-out-firmware-and-taking-out-configurations-admin-only)). Devices refer to files as `firmware/<file>` and `configs/<file>`. An example on Cisco IOS:
 
@@ -15,6 +15,8 @@ Put the files to distribute into `firmware/` on the Docker host. The users with 
 copy running-config tftp://<host>/configs/core-switch.cfg
 copy tftp://<host>/firmware/image.bin flash:
 ```
+
+`configs/` is a place to pass configurations between the devices and Koitohan, not to keep them. Anyone who can reach 69/udp can read and overwrite its files, and `bin/backup.sh` does not take them (see [Backup and restore](backup.md#what-a-backup-holds)). Take out the configurations you want to keep.
 
 ## Limit the space uploads can use (strongly recommended)
 

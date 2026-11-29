@@ -2,7 +2,7 @@
 
 [English](backup.md)
 
-`bin/backup.sh` は、Koitohan が作り直せないもの(設定、鍵、OpenLDAP の LDAP ディレクトリ、機器がアップロードしたコンフィグ)を、1つのアーカイブにまとめます。アーカイブとリポジトリがあれば、たとえば Raspberry Pi のストレージが壊れたときに、新しいホストで Koitohan を組み直せます。
+`bin/backup.sh` は、Koitohan が作り直せないもの(設定、鍵、OpenLDAP の LDAP ディレクトリ)を、1つのアーカイブにまとめます。アーカイブとリポジトリがあれば、たとえば Raspberry Pi のストレージが壊れたときに、新しいホストで Koitohan を組み直せます。
 
 ## バックアップに入るもの
 
@@ -12,13 +12,13 @@
 | `freeradius/config/clients.conf`     | RADIUS のクライアントと共有シークレット                                |
 | `openssh/hostkeys/`                  | OpenSSH のコンテナのホスト鍵                                           |
 | `ldap/config.ldif`、`ldap/data.ldif` | LDAP ディレクトリの設定と中身(ユーザー、ロール、パスワード、ロック)    |
-| `tftp-configs.tar`                   | `tftpd-hpa/tftpboot/configs/` のファイル(所有者とパーミッションを含む) |
 | `koitohan-backup.txt`                | バックアップを取った日時とホスト、リポジトリのコミット                 |
 
 次のものは入れません。
 
 - **ログ**(`syslog-ng/log/`、`freeradius/log/`、`tftpd-hpa/log/`)。Koitohan は2台の冗長構成を前提にしていて、機器は両方のサーバーにログを送ります。失ったサーバーのログは、もう片方に残っています。
 - **`tftpd-hpa/tftpboot/firmware/`**。ファームウェアはベンダーから取り直せます。
+- **`tftpd-hpa/tftpboot/configs/`**。機器と Koitohan のあいだでコンフィグをやり取りする場所で、長く置いておく場所ではありません。TFTP に届く相手なら誰でも読めます([TFTP](tftp.ja.md))。残しておきたいコンフィグは、別の場所に保管してください。その結果、アーカイブには機器のコンフィグも、その中の秘密も入りません。
 - **`make` が作り直すもの**: `CA/` の証明書、LDIF、FreeRADIUS の LDAP 設定、syslog-ng の機器のネットワーク、logrotate の設定。証明書はスタックのコンテナ間でしか使わないので、CA が新しくなっても外には影響しません。
 - **Docker ホストでの `sudo` の作業**(`configs/` のイメージファイルや `/etc/fstab` など)。新しいホストでやり直します。
 
@@ -100,13 +100,7 @@ sudo install -d -m 700 -o "$USER" -g "$USER" /var/backups/koitohan
    make up
    ```
 
-5. `configs/` のファイルを戻します。tftpd-hpa のコンテナを通して戻すので、所有者も元のとおりになります。
-
-   ```sh
-   tar -x -O -z -f <アーカイブ> tftp-configs.tar | docker compose exec -T tftpd-hpa tar -x -f - -C /tftpboot
-   ```
-
-6. 機器から RADIUS でログインできること、ユーザーが SSH でログインできることを確かめます。ホスト鍵は以前と同じなので、ユーザーの手元で警告は出ません。
+5. 機器から RADIUS でログインできること、ユーザーが SSH でログインできることを確かめます。ホスト鍵は以前と同じなので、ユーザーの手元で警告は出ません。
 
 手順 1 で古いコミットに切り替えたときは、`git switch main` で追っているブランチに戻り、それ以降の変更を、稼働中の Koitohan と同じ手順で反映してください。
 
@@ -158,17 +152,10 @@ make up
 
 5. 両方の台で `bin/check_services.sh` を実行し、`OK pair: the same ... entries as the other host` が出ることを確かめます。
 
-## `configs/` だけを復元する
-
-```sh
-tar -x -O -z -f <アーカイブ> tftp-configs.tar | docker compose exec -T tftpd-hpa tar -x -f - -C /tftpboot
-```
-
-`configs/` に同じ名前のファイルがあれば上書きします。バックアップにないファイルは残ります。
-
 ## 知っておくこと
 
 - 復元すると、LDAP ディレクトリはバックアップの時点に戻ります。そのあとのユーザーの追加と削除、ロールの変更、パスワードの変更は失われ、ロックもその時点の状態になります。バックアップのあとでパスワードを変えたユーザーには、古いパスワードに戻ったことを伝えてください。
 - `make up` がユーザーを読み直すので、`koitohan-update-users` を実行しなくても、SSH のログインは復元した LDAP ディレクトリに従います。
 - `bin/restore_ldap.sh` は、LDAP ディレクトリの設定(`cn=config`)もバックアップから戻します。パスワードポリシーとアクセス制御も含まれます。
+- 以前の版のアーカイブには、`tftp-configs.tar`(その時点の `configs/` のファイル)も入っています。ここの手順は、どれもこれを戻しません。中身を見るには `tar -x -O -z -f <アーカイブ> tftp-configs.tar | tar -t -v -f -` を使います。
 - アーカイブにはファイルだけを入れ、ファイルシステムのディレクトリのエントリは入れていないので、展開しても、リポジトリのディレクトリのパーミッションは変わりません。
