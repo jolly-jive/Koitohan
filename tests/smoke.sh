@@ -645,7 +645,8 @@ function check_syslog_networks() {
   local NAME=${1}
   local EXPECT=${2}
   local PROTO=${3:-udp}
-  local ADDR LOG TRY BEFORE='' AFTER='' GOT='dropped' WHY=''
+  local ADDR LOG TRY START BEFORE='' AFTER='' GOT='dropped' WHY=''
+  local -a DETAIL=()
 
   # syslog-ng takes a while to start
   for (( TRY = 1; TRY <= WAIT_TRIES; TRY++ )); do
@@ -655,6 +656,7 @@ function check_syslog_networks() {
   done
   ADDR=$(address_of syslog-ng)
   LOG=$(syslog_log_of_host)
+  START=${SECONDS}
   if [[ -z "${BEFORE}" ]]; then
     WHY='syslog-ng did not start'
   elif [[ -z "${ADDR}" || -z "${LOG}" ]]; then
@@ -669,7 +671,25 @@ function check_syslog_networks() {
       sleep 1
     done
     if [[ ${AFTER:-0} -le ${BEFORE} ]]; then
-      WHY='the message did not reach syslog-ng'
+      # Still a failure, but one that tells a late message from a lost
+      # one. syslog-ng keeps no count for udp() by default, so the counts
+      # of the kernel in the network namespace of the container say
+      # whether the message came in (InDatagrams), found no socket
+      # (NoPorts) or found the buffer full (RcvbufErrors, and the drops
+      # of the socket on port 1514, 05EA).
+      for (( TRY = 1; TRY <= 10; TRY++ )); do
+        sleep 1
+        AFTER=$(syslog_count)
+        [[ ${AFTER:-0} -gt ${BEFORE} ]] && break
+      done
+      if [[ ${AFTER:-0} -gt ${BEFORE} ]]; then
+        WHY="the message reached syslog-ng only after $(( SECONDS - START )) s"
+      else
+        WHY="the message did not reach syslog-ng in $(( SECONDS - START )) s"
+      fi
+      DETAIL=("$(echo "address ${ADDR}, count ${BEFORE} -> ${AFTER:-none}"
+                 "${COMPOSE[@]}" exec -T syslog-ng sh -c \
+                   "grep '^Udp:' /proc/net/snmp; grep -i -e ' sl ' -e ':05EA ' /proc/net/udp" 2>&1)")
     else
       for TRY in 1 2 3 4 5; do
         if "${COMPOSE[@]}" exec -T syslog-ng grep -q -F "koitohan-smoke [${NAME}]" "/var/log/Hosts/${LOG}" 2> /dev/null; then
@@ -681,7 +701,7 @@ function check_syslog_networks() {
       [[ "${GOT}" == "${EXPECT}" ]] || WHY="expected the message to be ${EXPECT}"
     fi
   fi
-  report 'networks' "${NAME}" "syslog/${PROTO} ${EXPECT}" "${WHY}" || show_logs syslog-ng
+  report 'networks' "${NAME}" "syslog/${PROTO} ${EXPECT}" "${WHY}" "${DETAIL[@]}" || show_logs syslog-ng
 }
 
 # What a sender writes in a message must not decide where and under
