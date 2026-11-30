@@ -49,5 +49,9 @@ $drop syslogd -n -t -s 0 -f /etc/syslog.conf -O - &
 # /etc/tftpd.remap refuses downloads from incoming/, which takes uploads
 # only. The files there are readable by in.tftpd like those in configs/,
 # so the rule is all that keeps them in.
-exec $drop in.tftpd --foreground --user tftpd --secure --create --permissive --umask 022 --verbose \
+# The second --verbose records the errors sent back, with the address of
+# the requester ("sending NAK (2, Access denied) to ..."). With one, a
+# request the rule refuses leaves nothing in the log: in.tftpd writes
+# "RRQ from ..." only after the rule has let the name through.
+exec $drop in.tftpd --foreground --user tftpd --secure --create --permissive --umask 022 --verbose --verbose \
     --map-file /etc/tftpd.remap /tftpboot

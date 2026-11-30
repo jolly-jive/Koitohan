@@ -24,7 +24,7 @@ copy tftp://<host>/firmware/image.bin flash:
 
 `incoming/` takes uploads, and gives nothing back over TFTP. Send it what devices should not hand to anyone else: the configurations they back up on a schedule or on every save, or the output of `show tech-support`. These hold password hashes and shared secrets, and `configs/` would let anyone who can reach 69/udp read them.
 
-- A download from `incoming/` gets an error (Access violation), however the path is written (`incoming/x`, `/incoming/x`, `./incoming/x` and so on). So does any download with `..` in its path, such as `configs/../incoming/x`. `tftpd-hpa/log/tftpd.log` records the address of the refused requester (`sending NAK (2, Access denied)`), not the file name.
+- A download from `incoming/` gets an error (Access violation), however the path is written (`incoming/x`, `/incoming/x`, `./incoming/x` and so on). So does any download with `..` in its path, such as `configs/../incoming/x`. `tftpd-hpa/log/tftpd.log` records a refused download as `sending NAK (2, Access denied) to <address>`, with the address of the requester and without the file name. No `RRQ` line comes before it.
 - An upload with the name of a file already there overwrites it, as in `configs/`. To keep the earlier ones, and to keep someone else from overwriting them with a false one, have the device put the time in the name (`$h-$t` in the `path` of `archive` on Cisco IOS, for example).
 - The users with the role `admin` read and delete the files over SSH (see the [user guide](user-guide.md#handing-out-firmware-and-taking-out-configurations-admin-only)). Nothing deletes them on a schedule. To give a configuration back to a device, copy it to `configs/`, let the device download it, then delete it from `configs/`.
 - `bin/backup.sh` does not take `incoming/` (see [Backup and restore](backup.md#what-a-backup-holds)), and the two hosts of a [pair](pair.md) do not share it.
@@ -81,6 +81,12 @@ If you start the stack without these steps, Docker creates `configs/` and `incom
 
 ## Things to know
 
+- TFTP cannot make directories. When a device uploads into a directory of its own, such as `incoming/<device>/` or `configs/<device>/`, that directory has to be there before the first upload, or the upload fails. Which directory a device uses depends on its settings. Make it on the Docker host with the same owner and mode as its parent:
+
+  ```sh
+  sudo install -d -o 1000 -g 10001 -m 2770 tftpd-hpa/tftpboot/incoming/core-switch
+  ```
+
 - Transfer files in binary mode. Some clients, such as the `tftp` command on Linux, default to text (netascii) mode (pass `-m binary` to the tftp-hpa client, and `-i` to `tftp` on Windows).
 - The server replies from a UDP port other than 69. The firewall on a PC may not take that reply as an answer to the request, and block it. The client then times out, and `tftpd-hpa/log/tftpd.log` shows the same request again every few seconds. An upload leaves an empty file in `configs/` or `incoming/`; remove it by hand. When you try from a PC, check that its firewall lets in UDP from the Koitohan host. On WSL2 with mirrored networking, the Hyper-V firewall of Windows decides what reaches WSL. Allow it from PowerShell as an administrator, for example:
 
@@ -94,4 +100,4 @@ If you start the stack without these steps, Docker creates `configs/` and `incom
   New-NetFirewallRule -Name KoitohanTftpClient -DisplayName 'Koitohan TFTP client' -Direction Inbound -Program "$env:SystemRoot\System32\tftp.exe" -Protocol UDP -RemoteAddress <host address> -Action Allow
   ```
 - `firmware/` sits directly on the disk of the Docker host. Check the free space before you put large firmware images there.
-- The transfers are recorded in `tftpd-hpa/log/tftpd.log`, with the kind of the request (`RRQ` for a download, `WRQ` for an upload), the address of the requester and the file name. `docker compose logs tftpd-hpa` shows the same.
+- The transfers are recorded in `tftpd-hpa/log/tftpd.log`, with the kind of the request (`RRQ` for a download, `WRQ` for an upload), the address of the requester and the file name. An error sent back to a device is recorded too, with its address (`sending NAK (1, File not found) to <address>`, for example). `docker compose logs tftpd-hpa` shows the same.

@@ -973,13 +973,21 @@ function check_tftp_uploads() {
   check_found 'tftp upload' 'compose' 'read_only true' "${OUT}"
 }
 
+# how many refusals of access tftpd.log of the test stack holds
+function refused_in_tftp_log() {
+  local N
+  N=$("${COMPOSE[@]}" exec -T tftpd-hpa \
+        grep -c -F 'sending NAK (2, Access denied)' /var/log/tftpd/tftpd.log 2> /dev/null)
+  echo "${N:-0}"
+}
+
 # Uploads to incoming, which keeps what comes, also over a file of the
 # same name, as configs does, and gives nothing back over TFTP: however
 # the name spells the directory (--path-as-is keeps curl from cleaning
 # it up), and only there, as the same file in configs goes out.
 function check_tftp_incoming() {
   local DIR="${KOITOHAN_GENERATED_ROOT}/upload"
-  local ADDR OUT FILE NAME
+  local ADDR OUT FILE NAME REFUSED BEFORE I
 
   mkdir -p "${DIR}"
   head -c 1000 /dev/urandom > "${DIR}/in-first"
@@ -993,7 +1001,11 @@ function check_tftp_incoming() {
       "$(tftp_stored incoming/smoke-upload.cfg) ${OUT}"
   done
 
-  # in.tftpd has to answer with an error, and send nothing of the file
+  # in.tftpd has to answer with an error, and send nothing of the file.
+  # Each refusal has to leave a line in tftpd.log as well: the rule
+  # refuses the name before in.tftpd records the request.
+  REFUSED=0
+  BEFORE=$(refused_in_tftp_log)
   for NAME in incoming/smoke-upload.cfg /incoming/smoke-upload.cfg \
               ./incoming/smoke-upload.cfg ././incoming/smoke-upload.cfg \
               incoming//smoke-upload.cfg configs/../incoming/smoke-upload.cfg \
@@ -1002,7 +1014,15 @@ function check_tftp_incoming() {
     [[ ! -s "${DIR}/in-got" ]] && grep -q -F 'TFTP: ' <<< "${OUT}" && OUT='refused'
     rm -f "${DIR}/in-got"
     check_found 'tftp incoming' "download ${NAME}" 'refused' "${OUT}"
+    REFUSED=$((REFUSED + 1))
   done
+  # syslogd writes what in.tftpd sent it a moment later
+  for (( I = 0; I < 5; I++ )); do
+    OUT=$(( $(refused_in_tftp_log) - BEFORE ))
+    (( OUT >= REFUSED )) && break
+    sleep 1
+  done
+  check_found 'tftp incoming' 'refusals logged' " ${REFUSED} lines" " ${OUT} lines"
 
   OUT=$("${COMPOSE[@]}" exec -T tftpd-hpa \
           cp -p /tftpboot/incoming/smoke-upload.cfg /tftpboot/configs/smoke-incoming.cfg 2>&1)

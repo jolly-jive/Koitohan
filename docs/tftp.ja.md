@@ -24,7 +24,7 @@ copy tftp://<ホスト>/firmware/image.bin flash:
 
 `incoming/` は、アップロードを受け取るだけで、TFTP からは何も返しません。ほかの誰にも渡したくないものを送らせる場所です。定期的に、または保存のたびにバックアップするコンフィグや、`show tech-support` の出力などです。これらにはパスワードのハッシュや共有シークレットが入っており、`configs/` では、69/udp に届く相手なら誰でも読めてしまいます。
 
-- `incoming/` からの取得はエラー(Access violation)になります。パスの書き方(`incoming/x`、`/incoming/x`、`./incoming/x` など)によりません。`configs/../incoming/x` のように、パスに `..` を含む取得もエラーになります。`tftpd-hpa/log/tftpd.log` には、断った要求の要求元のアドレスが残り(`sending NAK (2, Access denied)`)、ファイル名は残りません。
+- `incoming/` からの取得はエラー(Access violation)になります。パスの書き方(`incoming/x`、`/incoming/x`、`./incoming/x` など)によりません。`configs/../incoming/x` のように、パスに `..` を含む取得もエラーになります。`tftpd-hpa/log/tftpd.log` には、断った取得が `sending NAK (2, Access denied) to <アドレス>` として残ります。要求元のアドレスは残りますが、ファイル名は残りません。その前に `RRQ` の行もありません。
 - すでにあるファイルと同じ名前でアップロードすると、`configs/` と同じく上書きされます。以前のものを残すため、また、ほかの誰かに偽のもので上書きされないよう、名前に時刻を入れるよう機器を設定してください(たとえば Cisco IOS の `archive` の `path` に `$h-$t`)。
 - ロール `admin` のユーザーが、SSH でファイルを読み、消します(「[ユーザーズガイド](user-guide.ja.md#ファームウェアを配るコンフィグを取り出すadmin-のみ)」を参照)。定期的に消すものはありません。機器にコンフィグを戻すときは、`configs/` に写して機器に取得させ、そのあと `configs/` から消します。
 - `bin/backup.sh` は `incoming/` をバックアップしません(「[バックアップと復元](backup.ja.md#バックアップに入るもの)」を参照)。[2台の構成](pair.ja.md)の台のあいだでも共有しません。
@@ -81,6 +81,12 @@ sudo chmod 2770 tftpd-hpa/tftpboot/incoming
 
 ## 使うときの注意
 
+- TFTP はディレクトリを作れません。機器が `incoming/<機器>/` や `configs/<機器>/` のような自分用のディレクトリにアップロードする場合は、最初のアップロードの前に、そのディレクトリがなければなりません。ないとアップロードは失敗します。どのディレクトリを使うかは、機器の設定によります。Docker ホストで、親のディレクトリと同じ所有者とパーミッションで作ります。
+
+  ```sh
+  sudo install -d -o 1000 -g 10001 -m 2770 tftpd-hpa/tftpboot/incoming/core-switch
+  ```
+
 - バイナリモードで転送してください。Linux の `tftp` コマンドのように、既定がテキスト(netascii)モードのクライアントがあります(tftp-hpa のクライアントでは `-m binary`、Windows の `tftp` では `-i` を付けます)。
 - サーバーは、69 番とは別の UDP ポートから応答します。PC のファイアウォールは、この応答を要求への返事とみなさずに遮断することがあります。そのときクライアントはタイムアウトになり、`tftpd-hpa/log/tftpd.log` には同じ要求が数秒おきに並びます。アップロードでは、`configs/` や `incoming/` に 0 バイトのファイルが残るので、手で削除してください。PC から試すときは、そのファイアウォールが Koitohan のホストからの UDP の受信を許しているか確かめてください。WSL2 をミラーモードのネットワークで使っている場合は、Windows の Hyper-V ファイアウォールが WSL への受信を判定します。管理者の PowerShell で、たとえば次のように許可します。
 
@@ -94,4 +100,4 @@ sudo chmod 2770 tftpd-hpa/tftpboot/incoming
   New-NetFirewallRule -Name KoitohanTftpClient -DisplayName 'Koitohan TFTP client' -Direction Inbound -Program "$env:SystemRoot\System32\tftp.exe" -Protocol UDP -RemoteAddress <ホストのアドレス> -Action Allow
   ```
 - `firmware/` は Docker ホストのディスクにそのまま置かれます。大きなファームウェアを置く前に、空き容量を確認してください。
-- 転送の記録は `tftpd-hpa/log/tftpd.log` に保存されます。要求の種類(取得は `RRQ`、アップロードは `WRQ`)、要求元のアドレス、ファイル名が残ります。同じものを `docker compose logs tftpd-hpa` でも確認できます。
+- 転送の記録は `tftpd-hpa/log/tftpd.log` に保存されます。要求の種類(取得は `RRQ`、アップロードは `WRQ`)、要求元のアドレス、ファイル名が残ります。機器に返したエラーも、要求元のアドレスとともに残ります(たとえば `sending NAK (1, File not found) to <アドレス>`)。同じものを `docker compose logs tftpd-hpa` でも確認できます。
