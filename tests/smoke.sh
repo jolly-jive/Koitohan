@@ -907,6 +907,34 @@ function check_services() {
   report 'services' "${WHO}" "${EXPECT}" "${WHY}" "${OUT}"
 }
 
+# What is under tftpboot/ (bin/lib/check_tftpboot.sh), from the output
+# of bin/check_services.sh without -q. WHO is 'fine', or 'broken' when
+# break_tftpboot has run. Each line expected is looked for on its own.
+function check_tftpboot_lines() {
+  local WHO=${1}
+  local OUT EXPECT
+  local -a EXPECTS
+
+  OUT=$(COMPOSE_PROJECT_NAME=koitohan-test COMPOSE_FILE=compose.yaml:tests/compose.test.yaml \
+    bin/check_services.sh 2>&1)
+  if [[ "${WHO}" == fine ]]; then
+    EXPECTS=(
+      'OK    configs/, incoming/: in.tftpd writes in the directories under them'
+      'OK    firmware/, configs/: in.tftpd reads the files under them'
+    )
+  else
+    EXPECTS=(
+      'WARN  in.tftpd cannot write in: configs/smoke-root'
+      'WARN  not group 10001 with setgid: incoming/smoke-nosgid'
+      'WARN  in.tftpd cannot enter: firmware/smoke-closed'
+      'WARN  in.tftpd cannot read: firmware/smoke-0000.bin'
+    )
+  fi
+  for EXPECT in "${EXPECTS[@]}"; do
+    check_found 'tftpboot' "${WHO}" "${EXPECT}" "${OUT}"
+  done
+}
+
 # what tftpd-hpa holds as PATH under /tftpboot: owner, mode, size and
 # checksum, or 'missing'
 function tftp_stored() {
@@ -1543,6 +1571,31 @@ check_services configs 'configs/: owned by 0, not 1000'
 if ! "${COMPOSE[@]}" exec -T tftpd-hpa sh -c \
      'chown 1000:10001 /tftpboot/configs && chmod 2770 /tftpboot/configs'; then
   echo 'could not set up configs of tftpd-hpa again'
+  exit 1
+fi
+# The directories and files under tftpboot/, which only WARN: a
+# directory made by root (mkdir, 755), one without setgid, and in the
+# firmware of the test stack, which the Docker host writes, a directory
+# and a file with mode 0 (closed to in.tftpd whether or not the user of
+# the Docker host is uid 1000).
+check_tftpboot_lines fine
+TFTPBOOT_FIRMWARE=${KOITOHAN_GENERATED_ROOT}/tftpboot/firmware
+if ! "${COMPOSE[@]}" exec -T tftpd-hpa sh -c \
+     'mkdir /tftpboot/configs/smoke-root \
+      && mkdir /tftpboot/incoming/smoke-nosgid \
+      && chown 1000:10001 /tftpboot/incoming/smoke-nosgid \
+      && chmod g-s /tftpboot/incoming/smoke-nosgid' \
+   || ! mkdir -m 0 "${TFTPBOOT_FIRMWARE}/smoke-closed" \
+   || ! install -m 0 /dev/null "${TFTPBOOT_FIRMWARE}/smoke-0000.bin"; then
+  echo 'could not set up the directories and files under tftpboot/'
+  exit 1
+fi
+check_tftpboot_lines broken
+if ! "${COMPOSE[@]}" exec -T tftpd-hpa \
+     rmdir /tftpboot/configs/smoke-root /tftpboot/incoming/smoke-nosgid \
+   || ! rmdir "${TFTPBOOT_FIRMWARE}/smoke-closed" \
+   || ! rm -f "${TFTPBOOT_FIRMWARE}/smoke-0000.bin"; then
+  echo 'could not remove the directories and files under tftpboot/'
   exit 1
 fi
 "${COMPOSE[@]}" stop syslog-ng > /dev/null 2>&1

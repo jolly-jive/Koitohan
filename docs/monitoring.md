@@ -24,6 +24,7 @@ If you have monitoring apart from Koitohan (a monitoring server you already run,
 | Where logs go           | The space on the filesystem of `syslog-ng/log/`                                                                                                           | 90% or more used (WARN)                                               |
 | tftpd-hpa               | Asks for a missing file from inside the container                                                                                                         | no `File not found` comes back (NG)                                   |
 | `configs/`, `incoming/` | The owner as the container sees it, and the space on its filesystem                                                                                       | `in.tftpd` cannot write (NG), 90% or more (WARN)                      |
+| Under `tftpboot/`       | From inside the container, the directories made for the devices, and the files put in `firmware/` and `configs/` for the devices to fetch                 | `in.tftpd` cannot use one (WARN)                                      |
 | OpenSSH                 | Connects to sshd from inside the container                                                                                                                | no answer (NG)                                                        |
 | chrony                  | Whether it serves (only when `COMPOSE_PROFILES` has `ntp`)                                                                                                | it stopped serving, as the host clock is out of sync (NG)             |
 | Certificates            | When the certificates in `CA/` expire                                                                                                                     | within 30 days (WARN)                                                 |
@@ -32,6 +33,8 @@ If you have monitoring apart from Koitohan (a monitoring server you already run,
 Every request goes from inside a container to its loopback, so a narrow `DEVICE_NETWORKS` does not turn it away.
 
 When `configs/` or `incoming/` is not owned by `in.tftpd`, most often the image file of [TFTP](tftp.md#limit-the-space-uploads-can-use-strongly-recommended) is not mounted, or was mounted after tftpd-hpa started. The container sees the directory under it, owned by root, and every upload fails.
+
+The WARN under `tftpboot/` names each directory or file. A directory under `configs/` or `incoming/` that `in.tftpd` cannot write in was most often made by a user with the role `admin` over SSH, or with `mkdir` on the Docker host; make it as in [Things to know](tftp.md#things-to-know) of TFTP. A file in `firmware/` that `in.tftpd` cannot read was put with mode 0600; the devices cannot fetch it until it is `chmod 644`. The line shows the commands that fix it. Only the devices that use that directory or file are affected, so it is a WARN.
 
 ## Running it
 
