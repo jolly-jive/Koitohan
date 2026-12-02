@@ -30,6 +30,8 @@ ROOT_DIR="${SCRIPT_DIR%/*}"
 
 cd "${ROOT_DIR}"
 
+source "${SCRIPT_DIR}/lib/check_tftpboot.sh"
+
 QUIET=''
 while getopts 'q' OPT; do
   case ${OPT} in
@@ -310,6 +312,10 @@ else
       ok "${DIR}/: the filesystem is ${PERCENT}% full"
     fi
   done
+
+  # The directories the role admin makes over SSH, and the files it
+  # puts there, at any time (bin/lib/check_tftpboot.sh)
+  check_tftpboot in_container tftpd-hpa
 fi
 
 ### openssh

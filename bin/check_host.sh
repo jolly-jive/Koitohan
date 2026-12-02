@@ -5,7 +5,9 @@
 # README and in docs/tftp.md, docs/logs.md and docs/ssh.md, the disks
 # of the data and the order of their mounts and Docker (section 9.1 of
 # the basic design), the sync of the host clock, and an LDAP server left
-# by the slapd package that earlier versions needed.
+# by the slapd package that earlier versions needed. What is under
+# tftpd-hpa/tftpboot/ is looked at from inside the tftpd-hpa container,
+# when it is running.
 #
 #   check_host.sh
 #
@@ -22,6 +24,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="${SCRIPT_DIR%/*}"
 
 cd "${ROOT_DIR}"
+
+source "${SCRIPT_DIR}/lib/check_tftpboot.sh"
 
 [[ $# -eq 0 ]] || { echo "usage: ${0##*/}" >&2; exit 2; }
 
@@ -198,6 +202,14 @@ function check_upload_mount() {
 
 check_upload_mount "${CONFIGS_DIR}"
 check_upload_mount "${INCOMING_DIR}"
+
+# What is under them: the directories made for the devices, and the
+# files for the devices to fetch (bin/lib/check_tftpboot.sh)
+if [[ -z "$(docker compose ps -q --status running tftpd-hpa 2> /dev/null)" ]]; then
+  skip 'tftpd-hpa: not running, so what is under tftpboot/ is not checked'
+else
+  check_tftpboot docker compose exec -T tftpd-hpa
+fi
 
 ### logrotate
 # logrotate skips a config that is not owned by root, or that the group

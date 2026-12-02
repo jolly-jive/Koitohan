@@ -87,6 +87,8 @@ sudo chmod 2770 tftpd-hpa/tftpboot/incoming
   sudo install -d -o 1000 -g 10001 -m 2770 tftpd-hpa/tftpboot/incoming/core-switch
   ```
 
+  `make host_check` と `bin/check_services.sh` は、`configs/` や `incoming/` の下の、`in.tftpd` が書けないディレクトリや、グループ 10001 と setgid がないディレクトリと、`firmware/` や `configs/` の、`in.tftpd` が読めないファイルに WARN を出します。
+
 - バイナリモードで転送してください。Linux の `tftp` コマンドのように、既定がテキスト(netascii)モードのクライアントがあります(tftp-hpa のクライアントでは `-m binary`、Windows の `tftp` では `-i` を付けます)。
 - サーバーは、69 番とは別の UDP ポートから応答します。PC のファイアウォールは、この応答を要求への返事とみなさずに遮断することがあります。そのときクライアントはタイムアウトになり、`tftpd-hpa/log/tftpd.log` には同じ要求が数秒おきに並びます。アップロードでは、`configs/` や `incoming/` に 0 バイトのファイルが残るので、手で削除してください。PC から試すときは、そのファイアウォールが Koitohan のホストからの UDP の受信を許しているか確かめてください。WSL2 をミラーモードのネットワークで使っている場合は、Windows の Hyper-V ファイアウォールが WSL への受信を判定します。管理者の PowerShell で、たとえば次のように許可します。
 
