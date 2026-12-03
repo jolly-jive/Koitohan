@@ -21,7 +21,7 @@ Koitohan は、ネットワーク機器にログイン認証の基盤、ログ�
 
 大規模なネットワーク向けの高機能な管理サーバーは、ほかにあります。Koitohan が目指すのは、そうした fat なサーバーではありません。Raspberry Pi で動くほど小さく、最低限よりも少しましな管理機能を備え、それでいて可用性まで考慮したサーバーです。小さくて愛しいサーバーなので、「こいとはん」と名付けました。
 
-可用性のための冗長化は、まだ実装していません。
+可用性のために、2台を対にして動かせます(「[冗長構成](docs/pair.ja.md)」を参照)。いまのところ、確かめたのは1台の Docker ホストの上だけです。
 
 ## 状況
 
@@ -36,6 +36,7 @@ Koitohan は検証段階です。本番利用に耐える堅牢化はしてい�
 | ユーザーの作業環境    | OpenSSH(Alpine から自前でビルド)               | 動作中 |
 | 時刻の配布(NTP、任意) | chrony(Alpine から自前でビルド)                | 動作中 |
 | ログローテーション    | Docker ホスト側の logrotate                    | 動作中 |
+| 冗長構成(2台)         | OpenLDAP の複製                                | 動作中 |
 | DHCP と DNS           | Kea、BIND9                                     | 未決定 |
 
 FreeRADIUS 4.x は開発バージョンです。Koitohan は正式リリースに先行して採用しています。イメージは [freeradius-server-image](https://github.com/jolly-jive/freeradius-server-image) で開発ブランチからビルドしたものです。Koitohan はその特定のビルド(`freeradius/build/Dockerfile` で固定)をもとに自前のイメージをビルドし、要求の送信元を制限するパケットフィルタを加えています。
@@ -58,7 +59,7 @@ git clone https://github.com/jolly-jive/Koitohan.git koitohan
 cd koitohan
 
 cp .env.sample .env    # その後 .env を編集
-make                   # 証明書、パスワード、LDIF、FreeRADIUS の LDAP 設定、sshd のホスト鍵、logrotate の設定を生成
+make                   # 証明書、LDIF、FreeRADIUS の LDAP 設定、sshd のホスト鍵、logrotate の設定を生成
 $EDITOR freeradius/config/clients.conf
 sudo chown -R 101:101 freeradius/log
 sudo chown 1000:10001 tftpd-hpa/tftpboot/firmware
@@ -78,7 +79,16 @@ FreeRADIUS は uid 101 で動作し、`freeradius/log/` にログを書き込み
 
 `firmware/` の `chown` と `chmod` は、SSH でログインしたユーザーのうち、ロール `admin` のユーザーにだけこのディレクトリを開きます(「[ユーザーズガイド](docs/user-guide.ja.md#ファームウェアを配るコンフィグを取り出すadmin-のみ)」を参照)。`configs/` と `incoming/` の同じ設定は、「[TFTP](docs/tftp.ja.md)」の手順に含まれています。
 
-`make host_check` は、Docker ホストの状態のうち `make` が作らないものを確かめます。上の `sudo` の手作業、「[TFTP](docs/tftp.ja.md)」のイメージファイル、「[SSH](docs/ssh.ja.md)」が必要とするメモリのコントローラ、時刻の同期、`slapd` パッケージが残した LDAP のサーバー(上を参照)が対象です。`sudo` を使わずに実行でき、何も変更しません。項目ごとに `OK`、`NG`、`WARN`、`SKIP` を表示し、`NG` と `WARN` には対処を添えます。`NG` が1つでもあれば失敗します。`WARN` は、推奨の手順が抜けていることを表します。ホストの設定を変えたときや、logrotate の設定を生成し直したときにも実行してください。
+`make host_check` は、Docker ホストの状態のうち `make` が作らないものを確かめます。`sudo` を使わずに実行でき、何も変更しません。対象は次のとおりです。
+
+- 上の `sudo` の手作業
+- 「[TFTP](docs/tftp.ja.md)」の `configs/` と `incoming/` のファイルシステムと、`tftpboot/` の下
+- データのディスクとマウントの順序(「[データを NVMe に置く](docs/storage.ja.md)」を参照)
+- 「[SSH](docs/ssh.ja.md)」が必要とするメモリのコントローラ
+- 時刻の同期
+- `slapd` パッケージが残した LDAP のサーバー(上を参照)
+
+項目ごとに `OK`、`NG`、`WARN`、`SKIP` を表示し、`NG` と `WARN` には対処を添えます。`NG` が1つでもあれば失敗します。`WARN` は、推奨の手順が抜けていることを表します。ホストの設定を変えたときや、logrotate の設定を生成し直したときにも実行してください。
 
 クローン直後は、`docker compose up` を直接実行せずに `make up` を使ってください。Docker がマウントする前に、生成ファイルが揃っていることを保証します。
 
@@ -103,7 +113,7 @@ RADIUS アカウンティング(1813/udp)は提供していません。ログイ
 
 ```sh
 make                    # private_dirs + certs + ldap_dir + freeradius_conf + device_networks + ssh_hostkeys + logrotate_conf
-make private_dirs       # 鍵とパスワードのディレクトリを、所有者しか入れないようにする
+make private_dirs       # 鍵のディレクトリ(CA/、openssh/hostkeys/)を、所有者しか入れないようにする
 make certs              # プライベート CA、サーバー証明書、クライアント証明書
 make ldap_dir           # OU、ロール、パスワードポリシーの LDIF
 make freeradius_conf    # FreeRADIUS の LDAP モジュール設定と clients.conf
@@ -115,9 +125,10 @@ make test               # スモークテスト
 make up                 # スタックを起動
 make down               # スタックを停止
 make clean              # 生成した証明書、LDIF、設定を削除
-bin/manage_users.sh     # ユーザーの登録、削除、ロールの変更、パスワードの再発行、ロックの解除
+bin/manage_users.sh     # ユーザーの登録、削除、一覧、ロールの変更、パスワードの再発行、ロックの解除
 bin/backup.sh           # 稼働中のスタックのバックアップ
 bin/restore_ldap.sh     # バックアップの LDAP ディレクトリを、空の OpenLDAP に読み込む
+bin/bootstrap.sh        # SD カードや NVMe を替えたあと、欠けているものをバックアップから戻す
 bin/check_services.sh   # 稼働中のスタックの各サービスが動いているかを確かめる
 ```
 
@@ -133,7 +144,25 @@ docker compose run --rm --no-deps freeradius radiusd -XC
 make test
 ```
 
-`make test` は、すべてのコンテナを別のプロジェクト(`koitohan-test`)として起動し、`bin/manage_users.sh` でテストユーザーを登録して認証し、機器種別とロールの組み合わせごとに応答属性を照合します。FreeRADIUS が、ローテーションで移動された detail ログを作り直すことも確かめます。RADIUS、syslog、TFTP、NTP については、`DEVICE_NETWORKS` の範囲からは届き、範囲の外からは届かないことを確かめます。TFTP の転送がファイルに記録されることと、ホストの時刻の同期が外れると NTP サーバーが「同期していない」と答えることも確かめます。続いて、各ロールのユーザーで SSH でログインし、ディレクトリの権限、圧縮されたログの読み取り、パスワードの変更を確かめます。そのあと、`bin/manage_users.sh` の各操作と、パスワードポリシー(最小の長さ、ロックとその解除)、FreeRADIUS と OpenSSH が証明書で bind すること、OpenLDAP の管理者にパスワードがないことを確かめます。続いて OpenLDAP のコンテナを再起動し、起動し直せることを確かめます。`bin/check_services.sh` が、健全なときに異常を出さず、`configs/` の所有者の誤り、止まった syslog-ng、配るのをやめた NTP を異常として出すことも確かめます。最後に `bin/backup.sh` でバックアップを取り、OpenLDAP を空のデータで作り直して `bin/restore_ldap.sh` で復元し、ユーザーが戻ることを確かめます。ポートを公開せず、データも残さず、証明書とパスワードもテスト用に生成する(`tests/generated/`)ので、稼働中のスタックには影響しません。事前に `make` を済ませておいてください。失敗した項目は `KEEP=1 tests/smoke.sh` でテスト用のスタックを残して調べられます。
+`make test` は、すべてのコンテナを別のプロジェクト(`koitohan-test`)として起動し、次のことを確かめます。
+
+- RADIUS
+  - `bin/manage_users.sh` で登録したテストユーザーで認証し、機器種別とロールの組み合わせごとに応答属性を照合する。
+  - FreeRADIUS が、ローテーションで移動された detail ログを作り直す。
+- 接続元: RADIUS、syslog、TFTP、NTP は、`DEVICE_NETWORKS` の範囲からは届き、範囲の外からは届かない。
+- TFTP: 転送がファイルに記録される。
+- NTP: ホストの時刻の同期が外れると、「同期していない」と答える。
+- SSH(各ロールのユーザーで): ディレクトリの権限、圧縮されたログの読み取り、パスワードの変更。
+- OpenLDAP
+  - `bin/manage_users.sh` の各操作。
+  - パスワードポリシー: 最小の長さ、ロックとその解除。
+  - FreeRADIUS と OpenSSH が証明書で bind し、OpenLDAP の管理者にパスワードがない。
+  - コンテナを再起動しても、起動し直せる。
+- `bin/check_services.sh` が、健全なときに異常を出さず、`configs/` の所有者の誤り、止まった syslog-ng、配るのをやめた NTP を異常として出す。
+- バックアップと復元: `bin/backup.sh` でバックアップを取り、OpenLDAP を空のデータで作り直して `bin/bootstrap.sh`(中で `bin/restore_ldap.sh` を呼びます)で復元すると、ユーザーが戻る。
+- 「[冗長構成](docs/pair.ja.md)」(2つ目の OpenLDAP をもう片方の台にして): 両方向の複製、対の復元、2台が食い違ったときの `bin/check_services.sh` の警告。
+
+ポートを公開せず、データも残さず、証明書もテスト用に生成する(`tests/generated/`)ので、稼働中のスタックには影響しません。事前に `make` を済ませておいてください。失敗した項目は `KEEP=1 tests/smoke.sh` でテスト用のスタックを残して調べられます。
 
 OpenLDAP、FreeRADIUS、tftpd-hpa、OpenSSH、chrony のイメージは、最初の `make up` で自動的にビルドされます。`openldap/build/`、`freeradius/build/`、`tftpd-hpa/build/`、`openssh/build/`、`chrony/build/` を変更したときは、ビルドし直してから起動します。
 
@@ -152,8 +181,8 @@ docker compose logs -f freeradius
 
 ## 既知の制限
 
-- `bin/manage_users.sh` を使わずに行ったユーザーとロールの変更は、SSH のログインに反映されるまで、最大で 1 分かかります(OpenSSH のコンテナが 60 秒ごとに読み直します)。すぐに反映させるには `koitohan-update-users` を実行します。
-- `passwd` によるパスワードの判定は、ログインしたユーザーが迂回できます。この判定は、不注意で弱いパスワードを設定することを防ぐためのものです。迂回しても、OpenLDAP 自身が確かめる最小の長さ(`PPOLICY_MIN_LENGTH`)は守られます。
+- `bin/manage_users.sh` を使わずに行ったユーザーとロールの変更は、SSH のログインに反映されるまで、最大で 1 分かかります(OpenSSH のコンテナが 60 秒ごとに読み直します)。すぐに反映させるには `docker compose exec openssh koitohan-update-users` を実行します。
+- SSH でログインしたユーザーが `passwd` でパスワードを変えるときは、文字の種類に応じた長さ(`PASSWDQC_MIN`)を確かめます。OpenLDAP 自身が確かめるのは、長さ(`PPOLICY_MIN_LENGTH`)だけです。OpenSSH のコンテナの中から、`passwd` を通さずにパスワードを変える方法がないとは言い切れません。その方法で変えると、文字の種類の条件は効かず、長さの条件だけが守られます。`passwd` の確認は、うっかり弱いパスワードにすることを防ぐためのものです。
 - ネットワーク機器のログイン画面や SSH のポートに到達できる相手は、誤ったパスワードを送り続けることで、名前を知っているユーザーをロックできます。ロックは時間が過ぎると解除されます(「[パスワードポリシー](docs/configuration.ja.md#パスワードポリシー)」を参照)。
 - 既定では、SSH でログインしたユーザーが OpenSSH のコンテナから届くのは OpenLDAP だけです。ただし名前解決は Docker の DNS を通り、外部の名前も引けます。`OPENSSH_EGRESS='any'` にすると、Docker ホストや外部のネットワークへ接続できます(「[コンテナから外への接続](docs/ssh.ja.md#コンテナから外への接続)」を参照)。
 
@@ -163,8 +192,7 @@ docker compose logs -f freeradius
 
 - `CA/`
 - `freeradius/config/clients.conf`
-- `freeradius/config/mods-available/ldap_openldap`
-- `openldap/ldif/*.ldif`
+- `openldap/data/`(LDAP ディレクトリ。ユーザーのパスワードのハッシュを含みます)
 - `openssh/hostkeys/`
 - `tftpd-hpa/tftpboot/configs/` と `tftpd-hpa/tftpboot/incoming/`(機器のコンフィグ。パスワードのハッシュや共有シークレットを含むことがあります)
 

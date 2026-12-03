@@ -58,8 +58,8 @@ $(FREERADIUS_CLIENTS):
 	install -m 640 $(FREERADIUS_CLIENTS).sample $@
 
 ### networks of the devices
-# syslog-ng limits the source by itself, in its own syntax. FreeRADIUS
-# and tftpd-hpa take DEVICE_NETWORKS from compose.yaml.
+# syslog-ng limits the source by itself, in its own syntax. FreeRADIUS,
+# tftpd-hpa and chrony take DEVICE_NETWORKS from compose.yaml.
 DEVICE_NETWORKS_FILES := \
 	syslog-ng/config/device_networks.conf
 

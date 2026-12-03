@@ -67,7 +67,12 @@ sudo chmod 2770 tftpd-hpa/tftpboot/incoming
 
 イメージファイルの代わりに、パーティションや LVM の論理ボリュームなど、`configs/` や `incoming/` だけのファイルシステムをマウントしても構いません(「[基本設計書](design/09-resources.md)」の 9.1 節は、どちらも NVMe の論理ボリュームにしています)。同じオプションでマウントし、`chown` と `chmod` も同じく `mount` の後に実行します。別のファイルシステムのディレクトリを bind マウントしても、容量は制限されません。
 
-`make host_check` で、2つのディレクトリのそれぞれについて、これらの手順を確かめられます。所有者とパーミッション、そのディレクトリだけのファイルシステムがこれらのオプションでマウントされていること、`/etc/fstab` の行、スタックが動いていればコンテナからマウントが見えていることが対象です。
+`make host_check` で、2つのディレクトリのそれぞれについて、これらの手順を確かめられます。対象は次のとおりです。
+
+- 所有者とパーミッション
+- そのディレクトリだけのファイルシステムが、これらのオプションでマウントされていること
+- `/etc/fstab` の行
+- スタックが動いていれば、コンテナからマウントが見えていること
 
 この手順を行わずに起動すると、Docker が `configs/` と `incoming/` を root の所有で作るため、アップロードは失敗します。上の `chown` と `chmod` で書き込みを許可できますが、容量の制限がなくなるので推奨しません。
 
@@ -87,7 +92,11 @@ sudo chmod 2770 tftpd-hpa/tftpboot/incoming
   sudo install -d -o 1000 -g 10001 -m 2770 tftpd-hpa/tftpboot/incoming/core-switch
   ```
 
-  `make host_check` と `bin/check_services.sh` は、`configs/` や `incoming/` の下の、`in.tftpd` が書けないディレクトリや、グループ 10001 と setgid がないディレクトリと、`firmware/` や `configs/` の、`in.tftpd` が読めないファイルに WARN を出します。
+  `make host_check` と `bin/check_services.sh` は、次のものに WARN を出します。
+
+  - `configs/` や `incoming/` の下の、`in.tftpd` が書けないディレクトリと、グループ 10001 と setgid がないディレクトリ
+  - `firmware/` の下の、`in.tftpd` が入れないディレクトリ
+  - `firmware/` や `configs/` の、`in.tftpd` が読めないファイル
 
 - バイナリモードで転送してください。Linux の `tftp` コマンドのように、既定がテキスト(netascii)モードのクライアントがあります(tftp-hpa のクライアントでは `-m binary`、Windows の `tftp` では `-i` を付けます)。
 - サーバーは、69 番とは別の UDP ポートから応答します。PC のファイアウォールは、この応答を要求への返事とみなさずに遮断することがあります。そのときクライアントはタイムアウトになり、`tftpd-hpa/log/tftpd.log` には同じ要求が数秒おきに並びます。アップロードでは、`configs/` や `incoming/` に 0 バイトのファイルが残るので、手で削除してください。PC から試すときは、そのファイアウォールが Koitohan のホストからの UDP の受信を許しているか確かめてください。WSL2 をミラーモードのネットワークで使っている場合は、Windows の Hyper-V ファイアウォールが WSL への受信を判定します。管理者の PowerShell で、たとえば次のように許可します。
@@ -101,5 +110,5 @@ sudo chmod 2770 tftpd-hpa/tftpboot/incoming
   ```powershell
   New-NetFirewallRule -Name KoitohanTftpClient -DisplayName 'Koitohan TFTP client' -Direction Inbound -Program "$env:SystemRoot\System32\tftp.exe" -Protocol UDP -RemoteAddress <ホストのアドレス> -Action Allow
   ```
-- `firmware/` は Docker ホストのディスクにそのまま置かれます。大きなファームウェアを置く前に、空き容量を確認してください。
+- `firmware/` には、`configs/` や `incoming/` のような容量の制限がありません。Docker ホストのディスク(データを [NVMe](storage.ja.md) に置いたときは、その論理ボリューム)に、そのまま置かれます。大きなファームウェアを置く前に、空き容量を確認してください。
 - 転送の記録は `tftpd-hpa/log/tftpd.log` に保存されます。要求の種類(取得は `RRQ`、アップロードは `WRQ`)、要求元のアドレス、ファイル名が残ります。機器に返したエラーも、要求元のアドレスとともに残ります(たとえば `sending NAK (1, File not found) to <アドレス>`)。同じものを `docker compose logs tftpd-hpa` でも確認できます。

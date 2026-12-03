@@ -30,7 +30,8 @@ Result: Yes, No, or Not checked. For the roles, write in Notes what the device s
 | When Koitohan does not reply, the device falls back to local authentication |        |       |
 | Syslog appears under `syslog-ng/log/Hosts/`                              |        | <what the host name field of the lines holds> |
 | TFTP download from `firmware/`                                           |        |       |
-| TFTP upload of the configuration to `configs/`                           |        |       |
+| TFTP upload of the configuration to `incoming/`                          |        | <can the file name hold the time? how?> |
+| TFTP download of a configuration from `configs/`, put back into the settings |        |       |
 
 ## RADIUS
 

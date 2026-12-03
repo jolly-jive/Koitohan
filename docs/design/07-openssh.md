@@ -25,7 +25,7 @@ Docker ホスト自身の sshd とは別のポートで公開し、番号は `.e
 ssh -p 2222 user@koitohan 'zgrep -h LINK-3 /logs/Hosts/*/*.log-2026-10-10.gz' > link.txt
 
 # 複数の機器の、特定の期間のログをまとめて取得する
-scp -P 2222 'user@koitohan:/logs/Hosts/sw-*/*.log-2026-10-1*.gz' .
+scp -P 2222 'user@koitohan:/logs/Hosts/192.0.2.*/*.log-2026-10-1*.gz' .
 ```
 
 ### 7.2 ロールと権限
@@ -88,7 +88,7 @@ GID もファイルに数値で残るため、後から変更しない。
 | `tftpd-hpa/tftpboot/firmware/` | `/tftpboot/firmware/` | 読み書き         |
 
 - tftpd-hpa のコンテナ側は変更しない。`firmware/` は引き続き読み取り専用でマウントし、機器からの書き込み先を `configs/` と `incoming/` に限る。
-- `configs/` と `incoming/` への書き込みには、ループバックイメージによる総量の制限（6.3 節）がそのまま効く。
+- `configs/` と `incoming/` への書き込みには、専用のファイルシステムによる総量の制限（6.3 節）がそのまま効く。
 - `firmware/` には容量の制限を設けない。書き込めるのは認証を経た `admin` のユーザだけであり、それで足りると判断した。
 - syslog-ng のデバッグログ（`debug.log`）と FreeRADIUS のログは見せない。
 
@@ -117,10 +117,11 @@ GID もファイルに数値で残るため、後から変更しない。
 
 この判定をシェルから迂回できることは、4.8 節のとおりである。
 
-7.6 節から 7.8 節は、別のファイルに分けてある。
+7.6 節から 7.8 節は、それぞれ別のファイルに分けてある。
 
-- 7.6 公開鍵認証【保留】と 7.8 課題: [07-openssh-pending.md](07-openssh-pending.md)
+- 7.6 公開鍵認証【保留】: [07-openssh-pubkey.md](07-openssh-pubkey.md)
 - 7.7 検証事項: [07-openssh-verification.md](07-openssh-verification.md)
+- 7.8 課題: [07-openssh-issues.md](07-openssh-issues.md)
 
 ### 7.9 実装
 
@@ -130,9 +131,17 @@ GID もファイルに数値で残るため、後から変更しない。
 
 **起動の流れ（`entrypoint.sh`）**
 
-1. パケットフィルタを入れ、`NET_ADMIN` を落として自分自身を起動し直す（8 節の「接続元の制限」）。入ってくる側は `OPENSSH_ALLOWED_NETWORKS` からの 22/tcp を、出ていく側は、`OPENSSH_EGRESS` が `any` でなければ、コンテナのネットワークのサブネット宛ての 636/tcp に加えて、語ごとのもの（`ssh` は宛先を問わない 22/tcp、`icmp` は echo request）だけを許し、`any` のとき、宛先を問わず 514/tcp、514/udp、69/udp を断る。許さない通信は、TCP なら RST、それ以外なら ICMP の administratively prohibited で断る。断る番号は `compose.yaml` で公開しているホスト側の番号で、変えるときは揃える。サブネットは `.env` の `OPENSSH_SUBNET` ではなく、コンテナの経路表（`ip -4 route show scope link`）から取る。スモークテストのネットワークは Docker が割り当てるためである。`OPENSSH_EGRESS` が空のとき、知らない語を含むとき、`none` や `any` をほかの語と並べたときは起動しない。語を読むあいだはファイル名の展開を止める（`set -f`）。
+1. パケットフィルタを入れる（8 節の「接続元の制限」）。
+   1. `OPENSSH_EGRESS` を読む。空のとき、知らない語を含むとき、`none` や `any` をほかの語と並べたときは起動しない。語を読むあいだはファイル名の展開を止める（`set -f`）。
+   2. 入ってくる側は、`OPENSSH_ALLOWED_NETWORKS` からの 22/tcp だけを許す。
+   3. 出ていく側は、`OPENSSH_EGRESS` が `any` でなければ、次のものだけを許す。
+      - コンテナのネットワークのサブネット宛ての 636/tcp。サブネットは `.env` の `OPENSSH_SUBNET` ではなく、コンテナの経路表（`ip -4 route show scope link`）から取る。スモークテストのネットワークは Docker が割り当てるためである。
+      - 語ごとのもの。`ssh` は宛先を問わない 22/tcp、`icmp` は echo request。
+   4. `any` のときは、宛先を問わず 514/tcp、514/udp、69/udp を断る。断る番号は `compose.yaml` で公開しているホスト側の番号で、変えるときは揃える。
+   5. 許さない通信は、TCP なら RST、それ以外なら ICMP の administratively prohibited で断る。
+   6. `NET_ADMIN` を落とし（`setpriv --bounding-set -net_admin`）、自分自身を起動し直す。
 2. busybox の `syslogd` を起動する。sshd、`nslcd`、PAM の出力をコンテナの標準出力へ流すためである（tftpd-hpa と同じ方法）。
-3. `/run/koitohan/`（tmpfs）に、`nslcd.conf`、`nslcd` 用の証明書の写し、`passwdqc.conf`、sshd の `AllowTcpForwarding`（`sshd_forwarding.conf`。`OPENSSH_EGRESS` が `ssh` を含むか `any` なら `local`、それ以外は `no`。1 の段階で決め、起動し直したあとへ環境変数 `KOITOHAN_TCP_FORWARDING` で渡す）を書き出す。`nslcd` は、証明書の身元で bind する（4.2 節）。bind 用のパスワードはない。
+3. `/run/koitohan/`（tmpfs）に、`nslcd.conf`、`nslcd` 用の証明書の写し、`passwdqc.conf`、sshd の `AllowTcpForwarding`（`sshd_forwarding.conf`。値は下の「sshd」の項。1 の段階で決め、起動し直したあとへ環境変数 `KOITOHAN_TCP_FORWARDING` で渡す）を書き出す。`nslcd` は、証明書の身元で bind する（4.2 節）。bind 用のパスワードはない。
 4. `koitohan-update-users` で `/etc/passwd` と `/etc/group` を作る。OpenLDAP が応答するまで繰り返し、一定回数で諦めて終了する。
 5. `nslcd` と sshd を起動する。どちらかが終了したらコンテナごと終了し、Docker に起動し直させる。
 
@@ -144,8 +153,8 @@ PID 1 は Docker の init（`init: true`）とし、ユーザが残したプロ�
 - 次のユーザは書き出さず、理由を出力する。ログイン名として使えない `uid`、イメージに元からあるアカウントと同じ名前、範囲（10000〜59999）の外の `uidNumber`、ほかのユーザと重なる `uidNumber`。
 - `gidNumber`、`homeDirectory`、`loginShell` は LDAP の値を使わず、それぞれ 10000、`/`、`/bin/sh` を書く。
   ホームディレクトリを実在しないパスにすると、sshd がログインのたびに警告を表示するため、`/` とした。
-- 検索に失敗したときは、元のファイルを残す。ファイルは rename で置き換える。
-- 作り直す前と後のファイルを比べ、消えたユーザと、入るグループが変わったユーザのプロセスを終了させる（7.2 節）。比べるのは、範囲（10000〜59999）の中の UID ごとの、所属するグループである。終了させるのはファイルを置き換えたあとで、ログインし直したユーザには新しい状態が効く。4.7 節のスクリプトは、自分でセッションを切らず、これに任せる。
+- ファイルは rename で置き換える。失敗したときの扱いは 7.2 節のとおり。
+- 作り直す前と後のファイルを比べ、消えたユーザと、入るグループが変わったユーザのプロセスを終了させる（7.2 節）。比べるのは範囲（10000〜59999）の中の UID に限る。終了させるのは、ファイルを置き換えたあとである。
 - 同時に2つ動かない（`flock`）。見張りのループと手での実行が重なっても、比べる前のファイルは、置き換える相手のものになる。
 - `entrypoint.sh` の見張りのループが、60 秒ごとに実行する。chrony の見張り（3.6 節）と同じ形である。出力は、前回と違うときだけログに出す。毎分の「N users」や、書き出さなかったユーザの理由でログが埋まらないためである。周期を変えられるのはスモークテストだけとし（環境変数 `KOITOHAN_UPDATE_USERS_INTERVAL`。正の整数の秒）、`compose.yaml` には書かない。
 - こいとはん管理者は `docker compose exec openssh koitohan-update-users` で実行する（7.2 節の「手で実行したとき」）。
@@ -154,7 +163,7 @@ PID 1 は Docker の init（`init: true`）とし、ユーザが残したプロ�
 **sshd**
 
 - 認証は PAM の `pam_ldap` だけで行う。ログインできるのは、全ユーザ共通のグループを主グループとするユーザに限る（`AllowGroups`）。root と、イメージに元からあるアカウントではログインできない。
-- ポートフォワーディングは、UNIX ソケット、エージェント、X11、トンネル、リモートの TCP を無効にした。ローカルの TCP は、`OPENSSH_EGRESS` が `ssh` を含むときと `any` のときだけ許す（7.8 節）。`sshd_config` の冒頭で `/run/koitohan/sshd_forwarding.conf` を `Include` する。sshd は最初に読んだ値を使うので、こちらが `sshd_config` の `AllowTcpForwarding no` より優先される。`sshd_config` の値は、ファイルが何も書いていないときの備えである。
+- ポートフォワーディングは、UNIX ソケット、エージェント、X11、トンネル、リモートの TCP を無効にした。ローカルの TCP は、`OPENSSH_EGRESS` が `ssh` を含むときと `any` のときだけ許す（`AllowTcpForwarding local`。それ以外は `no`。7.8 節）。`sshd_config` の冒頭で `/run/koitohan/sshd_forwarding.conf` を `Include` する。sshd は最初に読んだ値を使うので、こちらが `sshd_config` の `AllowTcpForwarding no` より優先される。`sshd_config` の値は、ファイルが何も書いていないときの備えである。
 - 同じ接続元からの認証の失敗が続くと、sshd がその接続元を一時的に拒否する（`PerSourcePenalties`。OpenSSH の既定の動作）。スモークテストは意図して失敗を重ねるので、テストのときだけ無効にする。
 - `scp` は、SFTP を使う現在の方式でも、従来の方式（`scp -O`）でも動く。後者のために `openssh-client-common` を入れている。`ssh` コマンドは入れていない。
 - 圧縮されたログ（6.2 節）を読むために、`gzip` パッケージを入れている（`zgrep`、`zless` など）。busybox にあるのは `zcat` だけである。
@@ -177,16 +186,28 @@ PID 1 は Docker の init（`init: true`）とし、ユーザが残したプロ�
 
 **スモークテスト**
 
-`make test` に、SSH でのログイン（ロールごと、ロールなし、誤ったパスワード）、ディレクトリの権限、圧縮されたログの `zgrep` による読み取り、`passwd` による変更と拒否、OpenLDAP の再起動のあとのログインを加えた。テスト用のスタックはポートを公開しないので、Docker ホストからコンテナのアドレスへ直接 `ssh` する。
+`make test` に、次の確認を加えた。テスト用のスタックはポートを公開しないので、Docker ホストからコンテナのアドレスへ直接 `ssh` する。
 
-外への通信は、`openssh` のネットワークに置いた使い捨ての待ち受け（同じイメージの `nc`）に、ログインしたユーザから TCP と ICMP で、また sshd のフォワード（`ssh -W`）で接続して確かめる。値ごとにコンテナを作り直し（`none`、`ssh`、`icmp`、`icmp ssh`、`any` の順）、許す接続は届き、許さない接続はすぐに断られること（TCP は `Connection refused`、ICMP は `Operation not permitted`）を見る。フォワードは、許さない値では sshd が断ること（`administratively prohibited`。パケットフィルタに断られた場合と見分けるため）、`ssh` では 22 番以外をパケットフィルタが断ること（`connect failed: Connection refused`）を見る。`any` では、syslog と TFTP が断られることも見る。誤った値（空、`ldaps`）では起動しないことも見る。
+- SSH でのログイン（ロールごと、ロールなし、誤ったパスワード）
+- ディレクトリの権限
+- 圧縮されたログの `zgrep` による読み取り
+- `passwd` による変更と拒否
+- OpenLDAP の再起動のあとのログイン
+
+外への通信は、`openssh` のネットワークに置いた使い捨ての待ち受け（同じイメージの `nc`）につないで確かめる。`OPENSSH_EGRESS` の値ごとにコンテナを作り直し（`none`、`ssh`、`icmp`、`icmp ssh`、`any` の順）、次のことを見る。
+
+- ログインしたユーザから TCP と ICMP でつなぐと、許す接続は届き、許さない接続はすぐに断られる（TCP は `Connection refused`、ICMP は `Operation not permitted`）。
+- sshd のフォワード（`ssh -W`）でつなぐと、次のようになる。
+  - 許さない値では、sshd が断る（`administratively prohibited`。パケットフィルタに断られた場合と見分けるため）。
+  - `ssh` では、22 番以外をパケットフィルタが断る（`connect failed: Connection refused`）。
+- `any` では、syslog と TFTP が断られる。
+- 誤った値（空、`ldaps`）では起動しない。
 
 **7.7 節で試していなかった点**
 
 - `passwd` は、SSH でログインした状態でも 7.7 節のとおりに働く。ただし、端末を割り当てない実行（`ssh ユーザ@ホスト passwd`）に標準入力から与えて確かめたものであり、端末からの対話的な操作は試していない。
-- OpenLDAP が再起動したあとも、`nslcd` はつなぎ直し、ログインできる。FreeRADIUS のような異常終了は起きない。
+- OpenLDAP が再起動したあとも、`nslcd` はつなぎ直し、ログインできる。確かめたのは、当時の FreeRADIUS のイメージが、OpenLDAP の再起動のあとのログインで異常終了していたためである（上流で修正済み。いまの FreeRADIUS の動作は 5.8 節）。
 
 **残っている点**
 
 - sshd は、`/etc/passwd` にないユーザ名でも、でたらめなパスワードで PAM の認証を行う（ユーザの有無を応答の時間から悟らせないための動作）。このため、ロールのないユーザの名前でのログインの試行は、LDAP では bind の失敗になる。この失敗も、ppolicy のロック（4.8 節）の回数に数えられる。
-- スクリプトを通さずに LDAP ディレクトリを書き換えたとき、SSH に効くまで最大で 60 秒かかる。すぐに効かせるには、こいとはん管理者が手で実行する。

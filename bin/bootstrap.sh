@@ -307,7 +307,8 @@ if [[ -f "${TARGET}/.env" ]]; then
   done < <(sed -n -E 's/^([A-Z_][A-Z0-9_]*)=.*/\1/p' .env.sample)
   [[ -z "${MISSING}" ]] || echo "
 NOTE: .env has none of${MISSING}, which .env.sample has.
-Add them if you need other values than the defaults (docs/configuration.md)."
+Copy them from .env.sample, with the values for this host
+(docs/configuration.md). Without some of them, make or a container stops."
 fi
 
 echo

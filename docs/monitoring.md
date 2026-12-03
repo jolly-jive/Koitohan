@@ -34,7 +34,10 @@ Every request goes from inside a container to its loopback, so a narrow `DEVICE_
 
 When `configs/` or `incoming/` is not owned by `in.tftpd`, most often the image file of [TFTP](tftp.md#limit-the-space-uploads-can-use-strongly-recommended) is not mounted, or was mounted after tftpd-hpa started. The container sees the directory under it, owned by root, and every upload fails.
 
-The WARN under `tftpboot/` names each directory or file. A directory under `configs/` or `incoming/` that `in.tftpd` cannot write in was most often made by a user with the role `admin` over SSH, or with `mkdir` on the Docker host; make it as in [Things to know](tftp.md#things-to-know) of TFTP. A file in `firmware/` that `in.tftpd` cannot read was put with mode 0600; the devices cannot fetch it until it is `chmod 644`. The line shows the commands that fix it. Only the devices that use that directory or file are affected, so it is a WARN.
+The WARN under `tftpboot/` names each directory or file, with the commands that fix it. Only the devices that use that directory or file are affected, so it is a WARN.
+
+- A directory under `configs/` or `incoming/` that `in.tftpd` cannot write in: most often made by a user with the role `admin` over SSH, or with `mkdir` on the Docker host. Make it as in [Things to know](tftp.md#things-to-know) of TFTP.
+- A file in `firmware/` that `in.tftpd` cannot read: it was put with mode 0600. The devices cannot fetch it until it is `chmod 644`.
 
 ## Running it
 

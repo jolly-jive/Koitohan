@@ -67,7 +67,12 @@ If you mount the image after the stack has started, apply it to the containers w
 
 Instead of the image file, you can mount another filesystem of its own on `configs/` or `incoming/`, such as a partition or a logical volume of LVM (section 9.1 of the [basic design](design/09-resources.md) puts both on logical volumes of the NVMe). Mount it with the same options, and do the `chown` and `chmod` after `mount` in the same way. A directory of another filesystem bound onto them does not limit the space.
 
-`make host_check` checks these steps for both directories: the owner and the mode, that a filesystem of its own is mounted there with these options, the line in `/etc/fstab`, and, when the stack is running, that the containers see the mount.
+`make host_check` checks these steps for both directories:
+
+- the owner and the mode
+- that a filesystem of its own is mounted there with these options
+- the line in `/etc/fstab`
+- when the stack is running, that the containers see the mount
 
 If you start the stack without these steps, Docker creates `configs/` and `incoming/` owned by root, and uploads fail. You can allow them with the `chown` and `chmod` above, but that leaves uploads with no space limit and is not recommended.
 
@@ -87,7 +92,11 @@ If you start the stack without these steps, Docker creates `configs/` and `incom
   sudo install -d -o 1000 -g 10001 -m 2770 tftpd-hpa/tftpboot/incoming/core-switch
   ```
 
-  `make host_check` and `bin/check_services.sh` give a WARN for a directory under `configs/` or `incoming/` that `in.tftpd` cannot write in, or that does not have the group 10001 with setgid, and for a file in `firmware/` or `configs/` that `in.tftpd` cannot read.
+  `make host_check` and `bin/check_services.sh` give a WARN for:
+
+  - a directory under `configs/` or `incoming/` that `in.tftpd` cannot write in, or that does not have the group 10001 with setgid
+  - a directory under `firmware/` that `in.tftpd` cannot enter
+  - a file in `firmware/` or `configs/` that `in.tftpd` cannot read
 
 - Transfer files in binary mode. Some clients, such as the `tftp` command on Linux, default to text (netascii) mode (pass `-m binary` to the tftp-hpa client, and `-i` to `tftp` on Windows).
 - The server replies from a UDP port other than 69. The firewall on a PC may not take that reply as an answer to the request, and block it. The client then times out, and `tftpd-hpa/log/tftpd.log` shows the same request again every few seconds. An upload leaves an empty file in `configs/` or `incoming/`; remove it by hand. When you try from a PC, check that its firewall lets in UDP from the Koitohan host. On WSL2 with mirrored networking, the Hyper-V firewall of Windows decides what reaches WSL. Allow it from PowerShell as an administrator, for example:
@@ -101,5 +110,5 @@ If you start the stack without these steps, Docker creates `configs/` and `incom
   ```powershell
   New-NetFirewallRule -Name KoitohanTftpClient -DisplayName 'Koitohan TFTP client' -Direction Inbound -Program "$env:SystemRoot\System32\tftp.exe" -Protocol UDP -RemoteAddress <host address> -Action Allow
   ```
-- `firmware/` sits directly on the disk of the Docker host. Check the free space before you put large firmware images there.
+- `firmware/` has no limit on its size like those of `configs/` and `incoming/`. It sits directly on the disk of the Docker host, or on its logical volume when the data is on the [NVMe](storage.md). Check the free space before you put large firmware images there.
 - The transfers are recorded in `tftpd-hpa/log/tftpd.log`, with the kind of the request (`RRQ` for a download, `WRQ` for an upload), the address of the requester and the file name. An error sent back to a device is recorded too, with its address (`sending NAK (1, File not found) to <address>`, for example). `docker compose logs tftpd-hpa` shows the same.

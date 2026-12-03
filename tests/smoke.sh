@@ -16,9 +16,12 @@
 # with bin/manage_users.sh, then runs into the password policy of
 # OpenLDAP, then sees that FreeRADIUS and OpenSSH bound with their
 # certificates and that the administrators of OpenLDAP have no password,
-# then takes a backup and restores it into an openldap made again. The
-# running stack is left alone: the test generates its own certificates,
-# LDIFs and ldap_openldap into tests/generated.
+# then takes a backup and puts it back with bin/bootstrap.sh into an
+# openldap made again, and last runs openldap as one host of a pair with
+# a second openldap of its own: replication, a restore of the pair, and
+# what bin/check_services.sh says of the two. The running stack is left
+# alone: the test generates its own certificates, LDIFs and ldap_openldap
+# into tests/generated.
 #
 #   KEEP=1 tests/smoke.sh    leave the test stack up for a closer look
 
@@ -2286,8 +2289,8 @@ OUT=$(printf 'yes\n' | "${BOOT[@]}" 2>&1)
 check_found 'bootstrap' 'state 2' 'State 2:' "${OUT}"
 check_found 'restore' 'ldap' 'restored the LDAP directory' "${OUT}"
 
-# FreeRADIUS does not get over the change of openldap (README), so it is
-# made again as well
+# FreeRADIUS is made again as well, as make down and make up do in the
+# steps of docs/backup.md
 if ! { "${COMPOSE[@]}" up -d --no-deps openldap > /dev/null 2>&1 \
        && "${COMPOSE[@]}" up -d --no-deps --force-recreate freeradius > /dev/null 2>&1; }; then
   echo 'could not start openldap and freeradius after the restore'

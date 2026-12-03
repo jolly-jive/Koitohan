@@ -28,7 +28,7 @@ The whole NVMe is one physical volume of LVM, in one volume group, `koitohan`. E
 
 The paths without a leading `/` are in the repository (`/srv/koitohan`). The rest of the NVMe stays in the volume group, for the volumes that need more later (see [Growing a volume](#growing-a-volume)).
 
-- The settings (`.env`, `clients.conf`, `openssh/hostkeys/`, `openldap/peer/`) and what `make` makes (`CA/` and others) stay on the SD card. Take [backups](backup.md) of them: a new SD card does not have them.
+- The settings (`.env`, `clients.conf`, `openssh/hostkeys/`, `openldap/peer/`) and what `make` makes (`CA/` and others) stay on the SD card. Take [backups](backup.md): a new SD card does not have them. The backups hold the settings but `openldap/peer/`, which you take again from the other host of a [pair](pair.md). `make` makes the rest again.
 - Of `/var`, only `/var/lib/docker` and `/var/log` go to the NVMe. The package database in `/var/lib/dpkg` belongs with the system on the SD card.
 - `configs/` and `incoming/` get logical volumes in place of the image files of [TFTP](tftp.md#limit-the-space-uploads-can-use-strongly-recommended). The size of each volume limits the uploads.
 - The backups go outside the repository. `rm -rf` of the repository, or `git clean -fdx`, does not stop at a mount point, and the backups must not go with it. Keep a copy off the host as well: the NVMe can fail too.
@@ -184,7 +184,11 @@ sudo mount --bind / /mnt/sd
 ls -la /mnt/sd/srv/koitohan/openldap/data    # the old copy
 ```
 
-Delete what is under each directory with `sudo find /mnt/sd<path> -mindepth 1 -delete`, for the directories of step 4 except two. Leave `tftpd-hpa/tftpboot/configs` an empty directory owned by root (see [TFTP](tftp.md#limit-the-space-uploads-can-use-strongly-recommended)). Leave `/var/log` as it is: the host uses it when the NVMe is missing, and a new NVMe gets its copy from it. Check each path before you delete. Then `sudo umount /mnt/sd`, and delete the image file: `sudo rm tftpd-hpa/configs.img`.
+1. Delete what is under each directory of step 4 with `sudo find /mnt/sd<path> -mindepth 1 -delete`. Check each path before you delete. Leave two of them:
+   - `tftpd-hpa/tftpboot/configs`: an empty directory owned by root (see [TFTP](tftp.md#limit-the-space-uploads-can-use-strongly-recommended)).
+   - `/var/log`: as it is. The host uses it when the NVMe is missing, and a new NVMe gets its copy from it.
+2. Run `sudo umount /mnt/sd`.
+3. Delete the image file: `sudo rm tftpd-hpa/configs.img`.
 
 Leave the directories themselves. They are the mount points.
 
@@ -239,20 +243,26 @@ sudo lvextend -r -L +8G koitohan/syslog
 When the NVMe has failed, or a volume is not mounted, Docker does not start, and `systemctl status docker` names the mount it waits for. `/var/log` is then the directory on the SD card, so the journal of that boot is there.
 
 - A volume that does not mount: `sudo journalctl -b -u '*.mount'` and `sudo fsck /dev/koitohan/<volume>`.
-- A new NVMe: make the volumes (step 1), and mount them (`sudo mount -a`; the lines of step 5 and the setting of step 6 are still there). Copy `/var/log` from the SD card underneath (see [After the move](#after-the-move); `/var/lib/docker` can start empty). Then give the directories of the repository what the copy of step 4 would have kept:
+- A new NVMe:
+  1. Make the volumes (step 1 of the move).
+  2. Mount them (`sudo mount -a`; the lines of step 5 and the setting of step 6 are still there).
+  3. Copy `/var/log` from the SD card underneath (see [After the move](#after-the-move); `/var/lib/docker` can start empty).
+  4. Give the directories of the repository what the copy of step 4 would have kept. OpenLDAP gives its directories their owner when it starts.
 
-  ```sh
-  for DIR in openldap/data openldap/config syslog-ng/log freeradius/log tftpd-hpa/log tftpd-hpa/tftpboot/configs tftpd-hpa/tftpboot/incoming tftpd-hpa/tftpboot/firmware /var/backups/koitohan; do
-    sudo rmdir "${DIR}/lost+found"
-  done
-  sudo touch openldap/config/.gitkeep syslog-ng/log/.gitkeep freeradius/log/.gitkeep tftpd-hpa/log/.gitkeep tftpd-hpa/tftpboot/firmware/.gitkeep
-  sudo chown "$USER": syslog-ng/log tftpd-hpa/log /var/backups/koitohan
-  sudo chmod 700 /var/backups/koitohan
-  sudo chown -R 101:101 freeradius/log
-  sudo chown 1000:10001 tftpd-hpa/tftpboot/configs tftpd-hpa/tftpboot/incoming tftpd-hpa/tftpboot/firmware
-  sudo chmod 2770 tftpd-hpa/tftpboot/configs tftpd-hpa/tftpboot/incoming tftpd-hpa/tftpboot/firmware
-  ```
+     ```sh
+     for DIR in openldap/data openldap/config syslog-ng/log freeradius/log tftpd-hpa/log tftpd-hpa/tftpboot/configs tftpd-hpa/tftpboot/incoming tftpd-hpa/tftpboot/firmware /var/backups/koitohan; do
+       sudo rmdir "${DIR}/lost+found"
+     done
+     sudo touch openldap/config/.gitkeep syslog-ng/log/.gitkeep freeradius/log/.gitkeep tftpd-hpa/log/.gitkeep tftpd-hpa/tftpboot/firmware/.gitkeep
+     sudo chown "$USER": syslog-ng/log tftpd-hpa/log /var/backups/koitohan
+     sudo chmod 700 /var/backups/koitohan
+     sudo chown -R 101:101 freeradius/log
+     sudo chown 1000:10001 tftpd-hpa/tftpboot/configs tftpd-hpa/tftpboot/incoming tftpd-hpa/tftpboot/firmware
+     sudo chmod 2770 tftpd-hpa/tftpboot/configs tftpd-hpa/tftpboot/incoming tftpd-hpa/tftpboot/firmware
+     ```
 
-  OpenLDAP gives its directories their owner when it starts. Check with `make host_check`, then put back the LDAP directory from a backup off the host with `bin/bootstrap.sh` (see [A new NVMe](backup.md#a-new-nvme)), and put the firmware back.
+  5. Check with `make host_check`.
+  6. Put back the LDAP directory from a backup off the host with `bin/bootstrap.sh` (see [A new NVMe](backup.md#a-new-nvme)).
+  7. Put the firmware back.
 
 Do not start the stack while a volume is missing. OpenLDAP would make an empty LDAP directory on the SD card.

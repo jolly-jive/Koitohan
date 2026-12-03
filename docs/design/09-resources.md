@@ -135,9 +135,18 @@ end                                  // どれもマウントポイントでな�
 - 1 で「LV がマウントされている」とは、マウントされたデバイスが NVMe の上にあることとする（`lsblk -s` でたどった先に `nvme*` がある）。LVM かどうかは見ない。SD カードの上の `configs.img` は、NVMe の上にないと数える。リポジトリの判定も同じたどり方で、SD カードの上の LVM も SD カードと数える。
 - `incoming/` は、設計の前（2026-11-30 まで）は、まだないあいだ 1 と 2 の対象から外していた。いまは、ほかのパスと同じく対象にする。
 - 2 は、LV かどうかではなく、マウントポイントかどうか（`findmnt --mountpoint`）で判定する。LVM を前提にしないので、amd64 のサーバでこいとはん管理者が独自にディスクをマウントした場合も、設定の抜けを見つけられる。マウントしていない環境（ふつうのサーバ）では何も出さない。
-- 2 の確認の対象は、マウントが外れたまま Docker が起動すると困るパスに限る。上の表のうち、`openldap/data`、`openldap/config`（空の LDAP ディレクトリが作られる）、`syslog-ng/log`、`freeradius/log`、`tftpd-hpa/log`、`tftpd-hpa/tftpboot/firmware`、`tftpd-hpa/tftpboot/incoming`（書き込みが SD カードに落ちて、マウントし直すと見えなくなる。`freeradius/log` は所有者が root になり、ログインがすべて拒否される）、`/var/lib/docker`（イメージとコンテナがない状態で Docker が起動する）である。
-- 次のパスは 2 の対象にしない。`tftpd-hpa/tftpboot/configs`（下のディレクトリが root の所有なので、アップロードが失敗する側に倒れる。いまの `configs.img` の環境でもマウントポイントだが、NG にはしない）、`/var/log`（journald のもので、Docker の起動の順序とは関係がない。サーバでは別のパーティションにすることも多く、NG にすると誤った警告になる）、`/var/backups/koitohan`（スタックの起動には使わない）。9.1 節のレイアウトでは、これらを `RequiresMountsFor=` に並べても構わない。
-- 既存の確認も、LV に合わせて直す。`configs/` は、イメージファイル（ループバック）に限らず、それだけのファイルシステムがマウントされていれば OK とする（別のファイルシステムのディレクトリを bind マウントしたもの（`FSROOT` が `/` でない）だけを WARN にする）。`freeradius/log/` の所有者の確認は `lost+found` を除く。バインドマウントの元の確認（root の所有の空のディレクトリは、Docker が作ったものとみなす）は、マウントポイントを除く。作ったばかりの LV は、root の所有で空だからである。
+- 2 の確認の対象は、マウントが外れたまま Docker が起動すると困るパスに限る。上の表のうち、次のパスである。
+  - `openldap/data`、`openldap/config`: 空の LDAP ディレクトリが作られる。
+  - `syslog-ng/log`、`freeradius/log`、`tftpd-hpa/log`、`tftpd-hpa/tftpboot/firmware`、`tftpd-hpa/tftpboot/incoming`: 書き込みが SD カードに落ちて、マウントし直すと見えなくなる。`freeradius/log` は所有者が root になり、ログインがすべて拒否される。
+  - `/var/lib/docker`: イメージとコンテナがない状態で Docker が起動する。
+- 次のパスは 2 の対象にしない。9.1 節のレイアウトでは、これらを `RequiresMountsFor=` に並べても構わない。
+  - `tftpd-hpa/tftpboot/configs`: 下のディレクトリが root の所有なので、アップロードが失敗する側に倒れる。いまの `configs.img` の環境でもマウントポイントだが、NG にはしない。
+  - `/var/log`: journald のもので、Docker の起動の順序とは関係がない。サーバでは別のパーティションにすることも多く、NG にすると誤った警告になる。
+  - `/var/backups/koitohan`: スタックの起動には使わない。
+- 既存の確認も、LV に合わせて直す。
+  - `configs/` は、イメージファイル（ループバック）に限らず、それだけのファイルシステムがマウントされていれば OK とする。別のファイルシステムのディレクトリを bind マウントしたもの（`FSROOT` が `/` でない）だけを WARN にする。
+  - `freeradius/log/` の所有者の確認は、`lost+found` を除く。
+  - バインドマウントの元の確認（root の所有の空のディレクトリは、Docker が作ったものとみなす）は、マウントポイントを除く。作ったばかりの LV は、root の所有で空だからである。
 - `/etc/fstab` に同じマウントポイントの行が複数あれば WARN にする（2026-11-29 に足した）。systemd は1つ目の行からマウントの単位を作り、ほかの行はジャーナルに一言残すだけで捨てる。本番の移行で `configs.img` の行が残り、LV の代わりにイメージファイルがマウントされたまま動いていた（1 の WARN で気づいた）。対象は fstab の全体で、Koitohan のパスに限らない。
 - 運用の手順を変えたら、このスクリプトも揃える（直下の `CLAUDE.md` の決まり）。
 
