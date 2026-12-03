@@ -35,7 +35,7 @@
 | `TZ`                        | Time zone of every container, as a tz database name such as `Asia/Tokyo`.                                                                                                                            |
 | `COMPOSE_PROFILES`          | Optional services to start. `ntp` starts the NTP server. See [Serving the time](#serving-the-time).                                                                                                  |
 
-The container names of OpenLDAP, FreeRADIUS and OpenSSH are also the host names in their certificates. If you change them, regenerate the certificates with `make clean && make`.
+The container name of OpenLDAP is also the host name in its server certificate, and FreeRADIUS and OpenSSH connect to OpenLDAP by that name. If you change it, regenerate the certificates with `make clean && make`. The container names of FreeRADIUS and OpenSSH are not in their certificates (see [Identities of FreeRADIUS and OpenSSH](#identities-of-freeradius-and-openssh)).
 
 Set `DOCKER_SUBNET` and `OPENSSH_SUBNET` to ranges that do not overlap the networks your devices are on, any network the host reaches, or each other. Apply a change with `make down && make up`.
 
@@ -190,11 +190,20 @@ bin/manage_users.sh list                          # list the users
   - `ROLE` is the role that counts on the devices and over SSH. When a user is in more than one role, the others follow in parentheses. `-` means no role (groups that are not roles do not count).
   - `LOCKED` is `until` and the time the lock ends by itself, `yes` for a lock that only `unlock` ends, or `-`.
   - `FAILURES` counts the failed logins that still count toward the lock.
-  - `PASSWORD` is the scheme of the stored hash (the hash itself is not shown). `ARGON2` is the current one; `SSHA` is a hash from before Koitohan used Argon2, and changes with the next new password (see [Password hashes](#password-hashes)). `none` means the user has no password and cannot log in anywhere. This happens when `add` stopped halfway, or for a user added by hand. Set one with `passwd`, or delete the user.
+  - `PASSWORD` is the scheme of the stored hash (the hash itself is not shown):
+    - `ARGON2`: the current one.
+    - `SSHA`: a hash from before Koitohan used Argon2. It changes with the next new password (see [Password hashes](#password-hashes)).
+    - `none`: the user has no password and cannot log in anywhere. This happens when `add` stopped halfway, or for a user added by hand. Set one with `passwd`, or delete the user.
 
 In the LDAP directory, users live under `ou=People`, and roles are `groupOfUniqueNames` entries under `ou=Roles`. A user belongs to a role when the role's `uniqueMember` holds the user's DN.
 
-`delete`, `role`, `passwd`, `unlock` and `list` also work on users who were added without the script. Such a user needs `posixAccount` to log in over SSH. Give a `uidNumber` from 10000 to 59999 that no other user has and that was never used before, and set `gidNumber` to 10000. The first `add` starts the numbers after the highest one in use at that time.
+`delete`, `role`, `passwd`, `unlock` and `list` also work on users who were added without the script. To let such a user log in over SSH:
+
+- Give the user `posixAccount`.
+- Give a `uidNumber` from 10000 to 59999 that no other user has and that was never used before.
+- Set `gidNumber` to 10000.
+
+The first `add` starts the numbers after the highest one in use at that time.
 
 An example that adds it to an existing user:
 

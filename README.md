@@ -21,7 +21,7 @@ You manage users and roles (`admin`, `operator`, `readonly`) in one place. Koito
 
 Full-featured management servers for large networks already exist. Koitohan does not aim to be one of those fat servers. It aims to be small enough to run on a Raspberry Pi, to offer management functions a little better than the bare minimum, and still to take availability into account. It is a small and dear server, so it is named Koitohan.
 
-Redundancy for availability is not implemented yet.
+For availability, two hosts can run as a redundant pair (see [Redundant pair](docs/pair.md)). So far the pair has been tested on one Docker host only.
 
 ## Status
 
@@ -36,6 +36,7 @@ Koitohan is at the verification stage. It is not hardened for production use.
 | Workspace for the users          | OpenSSH (built here from Alpine)                | Working   |
 | Time (NTP), optional             | chrony (built here from Alpine)                 | Working   |
 | Log rotation                     | logrotate on the Docker host                    | Working   |
+| Redundant pair (two hosts)       | OpenLDAP replication                            | Working   |
 | DHCP and DNS                     | Kea, BIND9                                      | Undecided |
 
 FreeRADIUS 4.x is a development version. Koitohan uses it ahead of its official release. The image is built from the development branch in [freeradius-server-image](https://github.com/jolly-jive/freeradius-server-image). Koitohan builds its own image on one build of it, pinned in `freeradius/build/Dockerfile`, and adds the packet filter that limits the sources of the requests.
@@ -58,7 +59,7 @@ git clone https://github.com/jolly-jive/Koitohan.git koitohan
 cd koitohan
 
 cp .env.sample .env    # then edit .env
-make                   # generate certificates, passwords, LDIF files, the FreeRADIUS LDAP config, the sshd host keys and the logrotate config
+make                   # generate certificates, LDIF files, the FreeRADIUS LDAP config, the sshd host keys and the logrotate config
 $EDITOR freeradius/config/clients.conf
 sudo chown -R 101:101 freeradius/log
 sudo chown 1000:10001 tftpd-hpa/tftpboot/firmware
@@ -78,7 +79,16 @@ The `install` hands the configuration of the log rotation to logrotate on the Do
 
 The `chown` and `chmod` on `firmware/` open the directory to the users with the role `admin`, and to no other user who logs in over SSH (see the [user guide](docs/user-guide.md#handing-out-firmware-and-taking-out-configurations-admin-only)). The steps in [TFTP](docs/tftp.md) do the same for `configs/` and `incoming/`.
 
-`make host_check` checks the state of the Docker host that `make` does not make: the steps above done with `sudo`, the image file of [TFTP](docs/tftp.md), the memory controller that [SSH](docs/ssh.md) needs, the sync of the clock, and an LDAP server left by the `slapd` package (see above). It runs without `sudo`, changes nothing, and prints `OK`, `NG`, `WARN` or `SKIP` for each item, with what to do for an `NG` or a `WARN`. It fails when there is an `NG`. A `WARN` is a recommended step that was left out. Run it again whenever you have changed the host or regenerated the logrotate config.
+`make host_check` checks the state of the Docker host that `make` does not make. It runs without `sudo` and changes nothing. It looks at:
+
+- the steps above done with `sudo`
+- the filesystems of `configs/` and `incoming/` of [TFTP](docs/tftp.md), and what is under `tftpboot/`
+- the data disk and the order of its mounts (see [Data on the NVMe](docs/storage.md))
+- the memory controller that [SSH](docs/ssh.md) needs
+- the sync of the clock
+- an LDAP server left by the `slapd` package (see above)
+
+It prints `OK`, `NG`, `WARN` or `SKIP` for each item, with what to do for an `NG` or a `WARN`. It fails when there is an `NG`. A `WARN` is a recommended step that was left out. Run it again whenever you have changed the host or regenerated the logrotate config.
 
 Use `make up` instead of calling `docker compose up` directly on a fresh checkout. It makes sure the generated files exist before Docker mounts them.
 
@@ -103,7 +113,7 @@ RADIUS accounting (1813/udp) is not provided. The logins are recorded in the det
 
 ```sh
 make                    # private_dirs + certs + ldap_dir + freeradius_conf + device_networks + ssh_hostkeys + logrotate_conf
-make private_dirs       # close the directories of keys and passwords to everyone but their owner
+make private_dirs       # close the directories of keys (CA/, openssh/hostkeys/) to everyone but their owner
 make certs              # private CA, server and client certificates
 make ldap_dir           # LDIF files for OUs, roles and the password policy
 make freeradius_conf    # FreeRADIUS LDAP module config and clients.conf
@@ -115,9 +125,10 @@ make test               # smoke test
 make up                 # start the stack
 make down               # stop the stack
 make clean              # delete generated certificates, LDIF files and config
-bin/manage_users.sh     # add and delete users, change a role, set a new password, unlock
+bin/manage_users.sh     # add, delete and list users, change a role, set a new password, unlock
 bin/backup.sh           # take a backup of the running stack
 bin/restore_ldap.sh     # load the LDAP directory of a backup into an empty OpenLDAP
+bin/bootstrap.sh        # after a new SD card or NVMe, put back what is missing from a backup
 bin/check_services.sh   # check that each service of the running stack works
 ```
 
@@ -133,7 +144,25 @@ Check authentication and authorization end to end:
 make test
 ```
 
-`make test` starts every container as a separate project (`koitohan-test`), adds test users with `bin/manage_users.sh`, authenticates as them, and compares the reply attributes for every combination of device type and role. It also checks that FreeRADIUS makes a detail log again after the rotation has moved it away. For RADIUS, syslog, TFTP and NTP, it checks that traffic from the networks in `DEVICE_NETWORKS` arrives and that traffic from elsewhere does not. It also checks that a TFTP transfer is recorded in the file, and that the NTP server answers that it is not synchronized once the host clock goes out of sync. It then logs in over SSH as a user of each role and checks the permissions on the directories, the reading of a compressed log and a password change. After that it runs each operation of `bin/manage_users.sh` and checks the password policy (the minimum length, the lock and the unlock) that FreeRADIUS and OpenSSH bind with their certificates, and that the OpenLDAP administrators have no password. Then it restarts the OpenLDAP container and checks that it comes up again. It checks that `bin/check_services.sh` reports nothing wrong while all is well, and reports a wrong owner of `configs/`, a stopped syslog-ng and an NTP server that stopped serving. At the end it takes a backup with `bin/backup.sh`, makes OpenLDAP again with empty data, restores the backup with `bin/restore_ldap.sh` and checks that the users are back. It publishes no ports, keeps no data and generates certificates and passwords of its own (`tests/generated/`), so it does not affect a running stack. Run `make` beforehand. To look into a failed check, keep the test stack up with `KEEP=1 tests/smoke.sh`.
+`make test` starts every container as a separate project (`koitohan-test`) and checks the following.
+
+- RADIUS
+  - Authentication as test users added with `bin/manage_users.sh`, and the reply attributes for every combination of device type and role.
+  - FreeRADIUS makes a detail log again after the rotation has moved it away.
+- The sources: for RADIUS, syslog, TFTP and NTP, traffic from the networks in `DEVICE_NETWORKS` arrives, and traffic from elsewhere does not.
+- TFTP: a transfer is recorded in the file.
+- NTP: the server answers that it is not synchronized once the host clock goes out of sync.
+- SSH, as a user of each role: the permissions on the directories, the reading of a compressed log, a password change.
+- OpenLDAP
+  - Each operation of `bin/manage_users.sh`.
+  - The password policy: the minimum length, the lock and the unlock.
+  - FreeRADIUS and OpenSSH bind with their certificates, and the OpenLDAP administrators have no password.
+  - The container comes up again after a restart.
+- `bin/check_services.sh` reports nothing wrong while all is well, and reports a wrong owner of `configs/`, a stopped syslog-ng and an NTP server that stopped serving.
+- Backup and restore: a backup with `bin/backup.sh`, OpenLDAP made again with empty data, the backup put back with `bin/bootstrap.sh` (which calls `bin/restore_ldap.sh`), and the users back.
+- [Redundant pair](docs/pair.md), with a second OpenLDAP as the other host: the replication both ways, a restore of the pair, and the warning of `bin/check_services.sh` when the two hosts differ.
+
+It publishes no ports, keeps no data and generates certificates of its own (`tests/generated/`), so it does not affect a running stack. Run `make` beforehand. To look into a failed check, keep the test stack up with `KEEP=1 tests/smoke.sh`.
 
 The OpenLDAP, FreeRADIUS, tftpd-hpa, OpenSSH and chrony images are built automatically by the first `make up`. After you change `openldap/build/`, `freeradius/build/`, `tftpd-hpa/build/`, `openssh/build/` or `chrony/build/`, rebuild them before you start the stack.
 
@@ -152,8 +181,8 @@ docker compose logs -f freeradius
 
 ## Known limitations
 
-- Changes to users and roles made without `bin/manage_users.sh` take up to a minute to reach SSH logins (the OpenSSH container reads them again every 60 seconds). Run `koitohan-update-users` to apply them at once.
-- A logged-in user can get around the password check of `passwd`. The check is there to prevent weak passwords set by carelessness. Even then, the minimum length that OpenLDAP checks by itself (`PPOLICY_MIN_LENGTH`) holds.
+- Changes to users and roles made without `bin/manage_users.sh` take up to a minute to reach SSH logins (the OpenSSH container reads them again every 60 seconds). Run `docker compose exec openssh koitohan-update-users` to apply them at once.
+- When a user who logs in over SSH changes their password with `passwd`, it checks the length required for the kinds of characters (`PASSWDQC_MIN`). OpenLDAP itself checks only the length (`PPOLICY_MIN_LENGTH`). There may be a way to change the password from inside the OpenSSH container without `passwd`. A password changed that way does not have to meet the condition on the kinds of characters, only the one on the length. The check of `passwd` is there to keep users from setting a weak password by mistake.
 - Anyone who can reach the login prompt of a network device or the SSH port can lock a user whose name they know, by sending wrong passwords. A lock ends by itself when its time is over (see [Password policy](docs/configuration.md#password-policy)).
 - By default, a user logged in over SSH reaches nothing but OpenLDAP from the OpenSSH container. Names are still looked up through the DNS of Docker, outside names as well. With `OPENSSH_EGRESS='any'` the user can connect to the Docker host and to outside networks (see [Connections out of the container](docs/ssh.md#connections-out-of-the-container)).
 
@@ -163,8 +192,7 @@ These files contain private keys, shared secrets or password hashes. Git ignores
 
 - `CA/`
 - `freeradius/config/clients.conf`
-- `freeradius/config/mods-available/ldap_openldap`
-- `openldap/ldif/*.ldif`
+- `openldap/data/` (the LDAP directory, with the password hashes of the users)
 - `openssh/hostkeys/`
 - `tftpd-hpa/tftpboot/configs/` and `tftpd-hpa/tftpboot/incoming/` (device configurations, which can contain password hashes and shared secrets)
 

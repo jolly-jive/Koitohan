@@ -125,7 +125,12 @@ With the data on the NVMe ([Data on the NVMe](storage.md)), a new SD card loses 
 ### A new SD card
 
 1. Set up the new SD card as the old one: Raspberry Pi OS, the same host name, Docker, and the repository cloned to the same path. Check out the commit of the archive if it is older (step 1 of [Restoring onto a new host](#restoring-onto-a-new-host)).
-2. Mount the volumes again, following [Data on the NVMe](storage.md#moving-a-running-koitohan-to-the-nvme): `sudo apt install lvm2` only from step 1 (**not the other commands of step 1: they wipe the NVMe**), the lines of `/etc/fstab` of step 5, the setting of step 6, then `sudo systemctl daemon-reload && sudo mount -a`. Keep the journal as well ([Keep the journal](storage.md#keep-the-journal)).
+2. Mount the volumes again, following [Data on the NVMe](storage.md#moving-a-running-koitohan-to-the-nvme):
+   1. From step 1, run `sudo apt install lvm2` only. **Do not run the other commands of step 1: they wipe the NVMe.**
+   2. Add the lines of `/etc/fstab` of step 5.
+   3. Add the setting of step 6.
+   4. Run `sudo systemctl daemon-reload && sudo mount -a`.
+   5. Keep the journal as well ([Keep the journal](storage.md#keep-the-journal)).
 3. Put back the settings, then make the rest and start:
 
    ```sh
@@ -157,7 +162,11 @@ In a pair, the host does not take the LDAP directory from a backup: `bin/bootstr
 
 ### A new host, or both replaced
 
-Set up the host as in step 1 of [A new SD card](#a-new-sd-card). Make the volumes and mount them as in [A new NVMe](storage.md#when-the-nvme-is-not-mounted), with the lines of `/etc/fstab` of step 5 and the setting of step 6 of the move as well. Then:
+1. Set up the host as in step 1 of [A new SD card](#a-new-sd-card).
+2. Make the volumes and mount them as in [A new NVMe](storage.md#when-the-nvme-is-not-mounted).
+3. Add the lines of `/etc/fstab` of step 5 and the setting of step 6 of the move as well.
+
+Then run:
 
 ```sh
 mkdir -p /var/backups/koitohan/bootstrap
@@ -223,6 +232,6 @@ In a [redundant pair](pair.md), restore one host only, either of them. The other
 
 - A restore brings back the LDAP directory as it was at the backup. Users added or deleted, roles changed and passwords changed after that are lost, and the locks are as they were then. Tell the users who changed their password since the backup that the old one is back.
 - `make up` reads the users again, so SSH logins follow the restored LDAP directory without `koitohan-update-users`.
-- `bin/restore_ldap.sh` brings back the configuration of the LDAP directory (`cn=config`) from the backup as well, including the password policy and the access control.
+- `bin/restore_ldap.sh` brings back the configuration of the LDAP directory (`cn=config`) from the backup as well. The settings that OpenLDAP writes on every start, such as the access control, the minimum version of TLS and the hash scheme of the passwords, are written again at the first start, as the current image has them. The values of the password policy are in the data, and are those of the backup.
 - An archive of an earlier version holds `tftp-configs.tar` as well, the files in `configs/` then. None of the steps here put it back. To see what is in it: `tar -x -O -z -f <archive> tftp-configs.tar | tar -t -v -f -`.
 - The archive lists files only, with no entries for the directories of the file system, so unpacking it does not change the mode of any directory in the repository.

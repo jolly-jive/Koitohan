@@ -6,7 +6,8 @@
 #   syslog-ng/config/device_networks.conf    the filter f_device_networks
 #
 # FreeRADIUS and tftpd-hpa take the same variable from compose.yaml and
-# filter the packets in their entrypoints.
+# filter the packets in their entrypoints. chrony takes it as well, and
+# its entrypoint writes it into the allow lines of chrony.
 
 set -euo pipefail
 

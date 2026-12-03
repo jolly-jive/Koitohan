@@ -31,7 +31,8 @@
 | Koitohan が応答しないとき、機器がローカル認証に回る                    |      |      |
 | syslog が `syslog-ng/log/Hosts/` の下に届く                            |      | <行のホスト名の欄に入るもの> |
 | TFTP で `firmware/` から取得できる                                     |      |      |
-| TFTP で `configs/` へコンフィグをアップロードできる                    |      |      |
+| TFTP で `incoming/` へコンフィグをアップロードできる                   |      | <ファイル名に時刻を入れられるか。その書き方> |
+| TFTP で `configs/` からコンフィグを取得して、設定に戻せる              |      |      |
 
 ## RADIUS
 

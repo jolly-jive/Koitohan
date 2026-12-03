@@ -10,7 +10,7 @@ A configuration example shows what to set on a device so that it uses Koitohan:
 
 - RADIUS login, and which `nas_type` to give the device in `clients.conf`
 - sending syslog
-- TFTP: downloading firmware from `firmware/` and backing up the configuration to `configs/`
+- TFTP: downloading firmware from `firmware/`, backing up the configuration to `incoming/`, and taking a configuration back from `configs/`
 
 One file covers one kind of device and its operating system, for example Cisco IOS XE or ArubaOS-CX. A partial example, such as RADIUS alone, is welcome too. Say what you did not check.
 
@@ -28,7 +28,8 @@ Check what you can on your device, and record the results in the table at the to
 - When Koitohan does not reply, does the device fall back to its local authentication?
 - Syslog from the device appears under `syslog-ng/log/Hosts/`. The directory is named after the address of the device. What is in the host name field of the lines, after the time (the host name or the address of the device)?
 - The device downloads a file from `firmware/` over TFTP.
-- The device uploads its configuration to `configs/` over TFTP.
+- The device uploads its configuration to `incoming/` over TFTP. Can it put the time in the file name, and how?
+- The device downloads a configuration from `configs/` over TFTP and puts it back into its settings.
 
 The behavior around local authentication differs between devices, and [Local authentication on the devices](docs/configuration.md#local-authentication-on-the-devices) only says what we have seen so far. Your results help us correct that section.
 
@@ -51,7 +52,7 @@ Remove anything secret from what you paste:
 - the RADIUS shared secret, passwords and password hashes, SNMP communities, keys
 - addresses and host names of your network: use the documentation addresses `192.0.2.0/24`, `198.51.100.0/24` and `203.0.113.0/24`, and names such as `koitohan.example.com`
 
-Configurations backed up to `configs/` usually contain password hashes and shared secrets, so do not paste them as they are.
+Configurations backed up from a device usually contain password hashes and shared secrets, so do not paste them as they are.
 
 ## A new vendor
 

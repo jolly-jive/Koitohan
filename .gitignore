@@ -29,6 +29,7 @@
 
 /tftpd-hpa/log/*
 /tftpd-hpa/configs.img
+/tftpd-hpa/incoming.img
 /tftpd-hpa/tftpboot/*
 !/tftpd-hpa/tftpboot/firmware/
 /tftpd-hpa/tftpboot/firmware/*

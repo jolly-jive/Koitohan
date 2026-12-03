@@ -28,7 +28,7 @@ NVMe の全体を LVM の1つの物理ボリュームにし、ボリュームグ
 
 `/` で始まらないパスは、リポジトリ(`/srv/koitohan`)の中です。NVMe の残りはボリュームグループに余らせておき、足りなくなった論理ボリュームをあとで広げます(「[論理ボリュームを広げる](#論理ボリュームを広げる)」)。
 
-- 設定(`.env`、`clients.conf`、`openssh/hostkeys/`、`openldap/peer/`)と、`make` が作るもの(`CA/` など)は SD カードに残します。新しい SD カードにはないので、[バックアップ](backup.ja.md)を取ってください。
+- 設定(`.env`、`clients.conf`、`openssh/hostkeys/`、`openldap/peer/`)と、`make` が作るもの(`CA/` など)は SD カードに残します。新しい SD カードにはないので、[バックアップ](backup.ja.md)を取ってください。バックアップに入るのは設定で、`openldap/peer/` は入りません。[冗長構成](pair.ja.md)では、もう片方の台から取り直します。`make` が作るものは、`make` で作り直します。
 - `/var` のうち NVMe に置くのは、`/var/lib/docker` と `/var/log` だけです。`/var/lib/dpkg` のパッケージのデータベースは、SD カードのシステムと対になっています。
 - `configs/` と `incoming/` には、[TFTP](tftp.ja.md#アップロード先の容量を制限する強く推奨) のイメージファイルの代わりに、論理ボリュームをマウントします。アップロードの総量は、それぞれの論理ボリュームの大きさで制限されます。
 - バックアップはリポジトリの外に置きます。リポジトリの `rm -rf` や `git clean -fdx` は、マウントポイントで止まらないので、バックアップを巻き込まないためです。NVMe も壊れることがあるので、ホストの外にも写しを置いてください。
@@ -184,7 +184,11 @@ sudo mount --bind / /mnt/sd
 ls -la /mnt/sd/srv/koitohan/openldap/data    # 以前の中身
 ```
 
-手順 4 のディレクトリの下を、それぞれ `sudo find /mnt/sd<パス> -mindepth 1 -delete` で消します。ただし、2つは残します。`tftpd-hpa/tftpboot/configs` は、root の所有の空のディレクトリのままにします([TFTP](tftp.ja.md#アップロード先の容量を制限する強く推奨))。`/var/log` はそのままにします。NVMe がないときにホストが使い、新しい NVMe に写す元にもなります。消す前に、パスを1つずつ確かめてください。最後に `sudo umount /mnt/sd` し、イメージファイルを消します(`sudo rm tftpd-hpa/configs.img`)。
+1. 手順 4 のディレクトリの下を、それぞれ `sudo find /mnt/sd<パス> -mindepth 1 -delete` で消します。消す前に、パスを1つずつ確かめてください。ただし、次の2つは残します。
+   - `tftpd-hpa/tftpboot/configs`: root の所有の空のディレクトリのままにします([TFTP](tftp.ja.md#アップロード先の容量を制限する強く推奨))。
+   - `/var/log`: そのままにします。NVMe がないときにホストが使い、新しい NVMe に写す元にもなります。
+2. `sudo umount /mnt/sd` を実行します。
+3. イメージファイルを消します(`sudo rm tftpd-hpa/configs.img`)。
 
 ディレクトリ自体は残してください。マウントポイントです。
 
@@ -239,20 +243,26 @@ sudo lvextend -r -L +8G koitohan/syslog
 NVMe が壊れたときや、論理ボリュームがマウントされていないときは、Docker が起動しません。待っているマウントは `systemctl status docker` でわかります。このとき `/var/log` は SD カードの上のディレクトリなので、その起動のジャーナルはそこにあります。
 
 - マウントできない論理ボリューム: `sudo journalctl -b -u '*.mount'` と `sudo fsck /dev/koitohan/<論理ボリューム>`。
-- 新しい NVMe: 論理ボリュームを作り(手順 1)、マウントします(`sudo mount -a`。手順 5 の行と手順 6 の設定は残っています)。`/var/log` は、SD カードの下のものを写します(「[移したあと](#移したあと)」。`/var/lib/docker` は空から始められます)。そのあと、手順 4 の写しなら保たれたはずのものを、リポジトリのディレクトリに与えます。
+- 新しい NVMe: 次の順に進めます。
+  1. 論理ボリュームを作ります(移す手順の手順 1)。
+  2. マウントします(`sudo mount -a`。手順 5 の行と手順 6 の設定は残っています)。
+  3. `/var/log` は、SD カードの下のものを写します(「[移したあと](#移したあと)」。`/var/lib/docker` は空から始められます)。
+  4. 手順 4 の写しなら保たれたはずのものを、リポジトリのディレクトリに与えます。OpenLDAP のディレクトリの所有者は、OpenLDAP が起動のときに整えます。
 
-  ```sh
-  for DIR in openldap/data openldap/config syslog-ng/log freeradius/log tftpd-hpa/log tftpd-hpa/tftpboot/configs tftpd-hpa/tftpboot/incoming tftpd-hpa/tftpboot/firmware /var/backups/koitohan; do
-    sudo rmdir "${DIR}/lost+found"
-  done
-  sudo touch openldap/config/.gitkeep syslog-ng/log/.gitkeep freeradius/log/.gitkeep tftpd-hpa/log/.gitkeep tftpd-hpa/tftpboot/firmware/.gitkeep
-  sudo chown "$USER": syslog-ng/log tftpd-hpa/log /var/backups/koitohan
-  sudo chmod 700 /var/backups/koitohan
-  sudo chown -R 101:101 freeradius/log
-  sudo chown 1000:10001 tftpd-hpa/tftpboot/configs tftpd-hpa/tftpboot/incoming tftpd-hpa/tftpboot/firmware
-  sudo chmod 2770 tftpd-hpa/tftpboot/configs tftpd-hpa/tftpboot/incoming tftpd-hpa/tftpboot/firmware
-  ```
+     ```sh
+     for DIR in openldap/data openldap/config syslog-ng/log freeradius/log tftpd-hpa/log tftpd-hpa/tftpboot/configs tftpd-hpa/tftpboot/incoming tftpd-hpa/tftpboot/firmware /var/backups/koitohan; do
+       sudo rmdir "${DIR}/lost+found"
+     done
+     sudo touch openldap/config/.gitkeep syslog-ng/log/.gitkeep freeradius/log/.gitkeep tftpd-hpa/log/.gitkeep tftpd-hpa/tftpboot/firmware/.gitkeep
+     sudo chown "$USER": syslog-ng/log tftpd-hpa/log /var/backups/koitohan
+     sudo chmod 700 /var/backups/koitohan
+     sudo chown -R 101:101 freeradius/log
+     sudo chown 1000:10001 tftpd-hpa/tftpboot/configs tftpd-hpa/tftpboot/incoming tftpd-hpa/tftpboot/firmware
+     sudo chmod 2770 tftpd-hpa/tftpboot/configs tftpd-hpa/tftpboot/incoming tftpd-hpa/tftpboot/firmware
+     ```
 
-  OpenLDAP のディレクトリの所有者は、OpenLDAP が起動のときに整えます。`make host_check` で確かめ、ホストの外のバックアップから `bin/bootstrap.sh` で LDAP ディレクトリを戻し(「[NVMe を替えた](backup.ja.md#nvme-を替えた)」)、ファームウェアを置き直します。
+  5. `make host_check` で確かめます。
+  6. ホストの外のバックアップから、`bin/bootstrap.sh` で LDAP ディレクトリを戻します(「[NVMe を替えた](backup.ja.md#nvme-を替えた)」)。
+  7. ファームウェアを置き直します。
 
 論理ボリュームが欠けたまま、スタックを起動しないでください。OpenLDAP が SD カードの上に空の LDAP ディレクトリを作ります。

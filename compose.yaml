@@ -32,7 +32,6 @@ services:
       - ./openldap/peer:/etc/koitohan/peer:ro
       # loaded once, when the directory is empty
       - ./openldap/ldif:/etc/koitohan/ldif:ro
-      # set again on every start
     tmpfs:
       - /run:mode=755,size=1m
       # the socket of ldapi:///
