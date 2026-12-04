@@ -25,7 +25,7 @@ For availability, two hosts can run as a redundant pair (see [Redundant pair](do
 
 ## Status
 
-Koitohan is at the verification stage. It is not hardened for production use.
+Koitohan aims to be fit for production use. The services authenticate each other with certificates, and there is no password to set. Requests from the devices are limited by their source network, and two hosts can run as a pair. What it lacks is a track record in real operation, which it is now building.
 
 | Function                         | Component                                       | Status    |
 | -------------------------------- | ----------------------------------------------- | --------- |
