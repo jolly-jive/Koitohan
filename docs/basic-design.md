@@ -176,6 +176,7 @@ OpenLDAP <--LDAPS 636/tcp--> もう1台の OpenLDAP（冗長構成の複製。12
 本文: [design/09-resources.md](design/09-resources.md)
 
 - 9.1 ストレージの構成（SD カードと NVMe）
+- 9.2 Raspberry Pi を勧める理由
 
 ---
 
@@ -249,6 +250,7 @@ Kea DHCP と BIND9 を追加するかどうかは未決定である。
 
 - 冗長化の拡張
   - 3台以上での構成。
+  - 一方向の複製（構想。2026-12-05）。アカウントの追加や削除は冗長構成の2台で行い、拠点に置く台は LDAP ディレクトリの複製を受け取るだけにする（OpenLDAP の provider と consumer）。拠点の機器が、WAN の障害のあいだも RADIUS で認証できるようにする（9.2 節）。
   - FreeRADIUS の構成の共有（`clients.conf` を台のあいだで揃える）。
   - syslog-ng → 外部ログ基盤／SIEM 連携。
 - Kerberos 認証（LDAP＋FreeRADIUS＋SSSD）。
