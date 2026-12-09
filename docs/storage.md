@@ -6,7 +6,9 @@ On a Raspberry Pi with an NVMe, Koitohan can keep its data on the NVMe and the s
 
 This is a choice of the Docker host. Koitohan itself does not need an NVMe nor LVM: the data stays at the paths in the repository, and a logical volume of LVM is mounted on each of them. `compose.yaml` and the scripts do not know which disk the data is on. On a server without an SD card, nothing here is needed. The design is in section 9.1 of the [basic design](design/09-resources.md) (Japanese).
 
-`make host_check` shows a `WARN storage:` line while the repository is on the SD card and the data is not on the NVMe.
+An SSD on USB works the same, in place of the NVMe. It shows as `/dev/sda` instead of `/dev/nvme0n1`: read the commands below with that name. Choose a case whose USB bridge is known to work with Linux, and use the power supply of 5 A, which lets the USB ports give the current an SSD needs.
+
+`make host_check` shows a `WARN storage:` line while the repository is on the SD card and the data is not on the NVMe or a USB disk.
 
 ## The layout
 
@@ -37,7 +39,7 @@ The paths without a leading `/` are in the repository (`/srv/koitohan`). The res
 
 Run these in the directory of the repository, as the user who runs the stack. The stack is down from step 3 to step 8, and the devices can log in with their local accounts only. On a new host, the same steps work on the directories of the fresh clone; skip `make down` in step 3.
 
-1. Install LVM, and make the volumes. **This deletes everything on the NVMe.** Check that `/dev/nvme0n1` is the NVMe with `lsblk` first.
+1. Install LVM, and make the volumes. **This deletes everything on the NVMe.** Check that `/dev/nvme0n1` is the NVMe with `lsblk` first (on a USB disk, `/dev/sda`).
 
    ```sh
    sudo apt install lvm2
@@ -167,7 +169,7 @@ Run these in the directory of the repository, as the user who runs the stack. Th
 
    ```sh
    findmnt -n -o TARGET,SOURCE | grep koitohan
-   make host_check      # "OK storage: the data is on the NVMe" and "OK docker.service: waits for the mounts on 8 paths"
+   make host_check      # "OK storage: the data is on nvme0n1" and "OK docker.service: waits for the mounts on 8 paths"
    make up
    bin/check_services.sh
    ```
