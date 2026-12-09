@@ -758,7 +758,7 @@ function check_syslog_sender() {
 function check_tftp_networks() {
   local NAME=${1}
   local EXPECT=${2}
-  local ADDR OUT='' WHY=''
+  local ADDR OUT='' WHY='' RC
 
   ADDR=$(address_of tftpd-hpa)
   if [[ -z "${ADDR}" ]]; then
@@ -769,8 +769,11 @@ function check_tftp_networks() {
     if ! grep -q -F koitohan-smoke <<< "${OUT}"; then
       WHY='tftpd-hpa does not answer on the loopback'
     else
+      # 28 is the time-out of curl (-m)
       OUT=$(curl -s -S -m 5 "tftp://${ADDR}/firmware/smoke.txt" 2>&1)
-      grep -q -i -F 'timed out' <<< "${OUT}" || WHY='expected the transfer to time out'
+      RC=$?
+      OUT+=" (curl exited with ${RC})"
+      (( RC == 28 )) || WHY='expected the transfer to time out'
     fi
   else
     OUT=$(curl -s -S -m 5 "tftp://${ADDR}/firmware/smoke.txt" 2>&1)
@@ -956,6 +959,15 @@ function tftp_expected() {
   echo "1000:10001 644 ${2} $(head -c "${2}" "${1}" | md5sum | cut -d ' ' -f 1)"
 }
 
+# Whether the exit status of curl says that the server answered with an
+# error packet of TFTP: 68 to 74 (not found, permission, disk full,
+# illegal operation, unknown ID, exists, no such user). The message is
+# not looked at: curl 7.88 (Debian 12) prints "getpeername() failed with
+# errno 107" in place of the one of TFTP.
+function tftp_refused() {
+  (( ${1} >= 68 && ${1} <= 74 ))
+}
+
 # Uploads from the Docker host, as the devices back up their
 # configurations: to configs, which keeps what comes, also over a file
 # of the same name, and only up to the limit on the size; and to
@@ -963,7 +975,7 @@ function tftp_expected() {
 # own, so the mount of compose.yaml is looked at as well.
 function check_tftp_uploads() {
   local DIR="${KOITOHAN_GENERATED_ROOT}/upload"
-  local ADDR OUT FILE
+  local ADDR OUT FILE RC
 
   mkdir -p "${DIR}"
   head -c 1000 /dev/urandom > "${DIR}/first"
@@ -992,8 +1004,10 @@ function check_tftp_uploads() {
   # tftpd-hpa has to answer with an error: no file and no answer at all
   # would look the same
   OUT=$(curl -s -S -m 5 -T "${DIR}/first" "tftp://${ADDR}/firmware/smoke-upload.bin" 2>&1)
+  RC=$?
+  OUT+=" (curl exited with ${RC})"
   [[ "$(tftp_stored firmware/smoke-upload.bin)" == 'missing' ]] \
-    && grep -q -F 'TFTP: ' <<< "${OUT}" && OUT='refused'
+    && tftp_refused "${RC}" && OUT='refused'
   check_found 'tftp upload' 'firmware' 'refused' "${OUT}"
 
   OUT=$(docker compose -f compose.yaml config 2>&1 | awk '
@@ -1018,7 +1032,7 @@ function refused_in_tftp_log() {
 # it up), and only there, as the same file in configs goes out.
 function check_tftp_incoming() {
   local DIR="${KOITOHAN_GENERATED_ROOT}/upload"
-  local ADDR OUT FILE NAME REFUSED BEFORE I
+  local ADDR OUT FILE NAME REFUSED BEFORE I RC
 
   mkdir -p "${DIR}"
   head -c 1000 /dev/urandom > "${DIR}/in-first"
@@ -1042,7 +1056,9 @@ function check_tftp_incoming() {
               incoming//smoke-upload.cfg configs/../incoming/smoke-upload.cfg \
               ../incoming/smoke-upload.cfg; do
     OUT=$(curl -s -S -m 5 --path-as-is -o "${DIR}/in-got" "tftp://${ADDR}/${NAME}" 2>&1)
-    [[ ! -s "${DIR}/in-got" ]] && grep -q -F 'TFTP: ' <<< "${OUT}" && OUT='refused'
+    RC=$?
+    OUT+=" (curl exited with ${RC})"
+    [[ ! -s "${DIR}/in-got" ]] && tftp_refused "${RC}" && OUT='refused'
     rm -f "${DIR}/in-got"
     check_found 'tftp incoming' "download ${NAME}" 'refused' "${OUT}"
     REFUSED=$((REFUSED + 1))
