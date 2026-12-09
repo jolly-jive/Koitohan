@@ -6,7 +6,9 @@ NVMe のある Raspberry Pi では、データを NVMe に、システムを SD 
 
 これは Docker ホストの側の選択肢です。Koitohan の本体は、NVMe も LVM も必要としません。データはリポジトリの中のいまのパスに置いたまま、それぞれに LVM の論理ボリュームをマウントします。`compose.yaml` もスクリプトも、データがどのディスクにあるかを知りません。SD カードを使わないサーバーでは、ここの作業は要りません。設計は「[基本設計書](design/09-resources.md)」の 9.1 節にあります。
 
-リポジトリが SD カードの上にあり、データが NVMe にないあいだは、`make host_check` が `WARN storage:` の行を出します。
+NVMe の代わりに、USB でつなぐ SSD も同じように使えます。`/dev/nvme0n1` ではなく `/dev/sda` に見えるので、以下のコマンドはその名前に読み替えてください。ケースは、USB の変換チップが Linux で動くと知られているものを選び、電源は 5A のものを使います(USB の端子から SSD が必要とする電流を出せるようになります)。
+
+リポジトリが SD カードの上にあり、データが NVMe にも USB のディスクにもないあいだは、`make host_check` が `WARN storage:` の行を出します。
 
 ## レイアウト
 
@@ -37,7 +39,7 @@ NVMe の全体を LVM の1つの物理ボリュームにし、ボリュームグ
 
 リポジトリのディレクトリで、スタックを動かすユーザーとして実行します。手順 3 から手順 8 までスタックが止まり、そのあいだ、機器にはローカルのアカウントでしかログインできません。新しいホストでも、クローンしたばかりのディレクトリに対して、同じ手順で行えます(手順 3 の `make down` は飛ばします)。
 
-1. LVM を入れ、論理ボリュームを作ります。**NVMe の中身はすべて消えます。** 先に `lsblk` で、`/dev/nvme0n1` が NVMe であることを確かめてください。
+1. LVM を入れ、論理ボリュームを作ります。**NVMe の中身はすべて消えます。** 先に `lsblk` で、`/dev/nvme0n1` が NVMe であることを確かめてください(USB のディスクなら `/dev/sda`)。
 
    ```sh
    sudo apt install lvm2
@@ -167,7 +169,7 @@ NVMe の全体を LVM の1つの物理ボリュームにし、ボリュームグ
 
    ```sh
    findmnt -n -o TARGET,SOURCE | grep koitohan
-   make host_check      # "OK storage: the data is on the NVMe" と "OK docker.service: waits for the mounts on 8 paths"
+   make host_check      # "OK storage: the data is on nvme0n1" と "OK docker.service: waits for the mounts on 8 paths"
    make up
    bin/check_services.sh
    ```

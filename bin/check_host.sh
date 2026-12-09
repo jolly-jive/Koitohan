@@ -45,8 +45,11 @@ SYSLOG_HOSTS_DIR=syslog-ng/log/Hosts
 LOGROTATE_CONF=logrotate/koitohan
 LOGROTATE_INSTALLED=/etc/logrotate.d/koitohan
 
-# The layout of section 9.1 of the basic design: what goes to the NVMe,
-# relative to the repository or absolute
+# Disks that take the data off the SD card, by their names in lsblk and
+# /sys/block: an NVMe, or a disk on USB or SATA
+DATA_DISK_PATTERN='^(nvme|sd)'
+# The layout of section 9.1 of the basic design: what goes to the disk
+# for the data, relative to the repository or absolute
 STORAGE_PATHS=(
   /var/lib/docker /var/log
   openldap/data openldap/config
@@ -108,12 +111,16 @@ function device_of() {
   echo "${SOURCE%%\[*}"
 }
 
-# whether a block device sits on a disk whose name starts with PREFIX,
-# through partitions, LVM or anything else lsblk knows of
-function on_disk() {
-  local DEVICE=${1} PREFIX=${2}
+# the disk a block device sits on, through partitions, LVM or anything
+# else lsblk knows of, when its name matches PATTERN; fails otherwise.
+# lsblk -s lists the device first and the disk last.
+function disk_of() {
+  local DEVICE=${1} PATTERN=${2} NAME DISK=''
   [[ "${DEVICE}" == /dev/* ]] || return 1
-  grep -q "^${PREFIX}" <<< "$(lsblk -n -r -s -o NAME "${DEVICE}" 2> /dev/null)"
+  while read -r NAME; do
+    [[ "${NAME}" =~ ${PATTERN} ]] && DISK=${NAME}
+  done <<< "$(lsblk -n -r -s -o NAME "${DEVICE}" 2> /dev/null)"
+  [[ -n "${DISK}" ]] && echo "${DISK}"
 }
 
 ### freeradius/log/
@@ -280,36 +287,40 @@ else
   fi
 fi
 
-### the NVMe (section 9.1 of the basic design)
+### the disk for the data (section 9.1 of the basic design)
 # Only when the repository is on the SD card: the logs and the LDAP
 # directory write to it every day, and wear it. Elsewhere, nothing is
 # printed. Data on the SD card is not broken, hence WARN.
 REPO_DEVICE=$(device_of -T "${ROOT_DIR}")
-if on_disk "${REPO_DEVICE}" mmcblk; then
-  if ! compgen -G '/sys/block/nvme*' > /dev/null; then
-    warn 'storage: the repository is on the SD card, and this host has no NVMe' \
+if disk_of "${REPO_DEVICE}" '^mmcblk' > /dev/null; then
+  HAS_DATA_DISK=0
+  for BLOCK in /sys/block/*; do
+    [[ "${BLOCK##*/}" =~ ${DATA_DISK_PATTERN} ]] && HAS_DATA_DISK=1
+  done
+  if [[ ${HAS_DATA_DISK} -eq 0 ]]; then
+    warn 'storage: the repository is on the SD card, and this host has no NVMe nor USB disk' \
       'The logs and the LDAP directory write to the SD card every day, which wears it.' \
       "See ${STORAGE_DOC}."
   else
-    ON_NVME=()
-    NOT_ON_NVME=()
+    DATA_DISKS=()
+    NOT_ON_DATA_DISK=()
     for STORAGE_PATH in "${STORAGE_PATHS[@]}"; do
-      if on_disk "$(device_of -M "$(absolute_path "${STORAGE_PATH}")")" nvme; then
-        ON_NVME+=("${STORAGE_PATH}")
+      if DISK=$(disk_of "$(device_of -M "$(absolute_path "${STORAGE_PATH}")")" "${DATA_DISK_PATTERN}"); then
+        [[ " ${DATA_DISKS[*]} " == *" ${DISK} "* ]] || DATA_DISKS+=("${DISK}")
       else
-        NOT_ON_NVME+=("${STORAGE_PATH}")
+        NOT_ON_DATA_DISK+=("${STORAGE_PATH}")
       fi
     done
-    if [[ ${#ON_NVME[@]} -eq 0 ]]; then
-      warn 'storage: the repository is on the SD card, and nothing on the NVMe is mounted for the data' \
+    if [[ ${#DATA_DISKS[@]} -eq 0 ]]; then
+      warn 'storage: the repository is on the SD card, and nothing on the NVMe or a USB disk is mounted for the data' \
         "Make the logical volumes of ${STORAGE_DOC}, and mount them on:" \
-        "${NOT_ON_NVME[@]}"
-    elif [[ ${#NOT_ON_NVME[@]} -gt 0 ]]; then
-      warn 'storage: some of the data is not on the NVMe. Nothing from the NVMe is mounted on:' \
-        "${NOT_ON_NVME[@]}" \
+        "${NOT_ON_DATA_DISK[@]}"
+    elif [[ ${#NOT_ON_DATA_DISK[@]} -gt 0 ]]; then
+      warn "storage: some of the data is not on ${DATA_DISKS[*]}. Nothing from it is mounted on:" \
+        "${NOT_ON_DATA_DISK[@]}" \
         "See ${STORAGE_DOC}."
     else
-      ok 'storage: the data is on the NVMe'
+      ok "storage: the data is on ${DATA_DISKS[*]}"
     fi
   fi
 fi
