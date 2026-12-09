@@ -2484,7 +2484,12 @@ check_pair_same 'before restore'
 # (restore_ldap.sh below would refuse a directory that is not empty)
 OUT=$(printf 'yes\n' | OPENLDAP_PEER_ADDRESS="${PEER_ADDRESS}" "${BOOT[@]}" 2>&1)
 check_found 'pair restore' 'bootstrap' 'is one of a pair' "${OUT}"
-OUT=$(OPENLDAP_PEER_ADDRESS="${PEER_ADDRESS}" "${STACK[@]}" bin/restore_ldap.sh "${PAIR_ARCHIVE}" 2>&1 < /dev/null)
+# restore_ldap.sh reads the other host from the container. The container
+# is made here, as make up makes it from .env on a host of a pair:
+# restore_ldap.sh sources .env, which would put its own value over one
+# passed in the environment.
+OPENLDAP_PEER_ADDRESS="${PEER_ADDRESS}" "${COMPOSE[@]}" create openldap > /dev/null 2>&1
+OUT=$("${STACK[@]}" bin/restore_ldap.sh "${PAIR_ARCHIVE}" 2>&1 < /dev/null)
 check_found 'pair restore' 'note' 'This host is one of a pair' "${OUT}"
 "${COMPOSE[@]}" rm -s -f -v openldap-b > /dev/null 2>&1
 if ! OPENLDAP_PEER_ADDRESS="${PEER_ADDRESS}" "${COMPOSE[@]}" up -d --no-deps openldap > /dev/null 2>&1 \
