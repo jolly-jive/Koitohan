@@ -21,7 +21,7 @@ You manage users and roles (`admin`, `operator`, `readonly`) in one place. Koito
 
 Full-featured management servers for large networks already exist. Koitohan does not aim to be one of those fat servers. It aims to be small enough to run on a Raspberry Pi, to offer management functions a little better than the bare minimum, and still to take availability into account. It is a small and dear server, so it is named Koitohan.
 
-For availability, two hosts can run as a redundant pair (see [Redundant pair](docs/pair.md)). So far the pair has been tested on one Docker host only.
+For availability, two hosts can run as a redundant pair (see [Redundant pair](docs/pair.md)). It has been tried on two machines of different architectures, a Raspberry Pi and a PC.
 
 ## Status
 

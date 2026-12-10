@@ -4,7 +4,7 @@
 
 Two Koitohan hosts can run as a pair, so that the devices keep logging in when one host is down. Each device uses both hosts as its RADIUS, syslog and NTP servers. The two OpenLDAP servers replicate the LDAP directory both ways, and either host takes changes.
 
-So far the pair has been tested with two OpenLDAP containers on one Docker host (the smoke test). What one host cannot show has not been tried on two machines yet: the address in the certificate, the limit on the sources of LDAPS, and a cut in the network between the hosts.
+The smoke test runs the pair as two OpenLDAP containers on one Docker host. What one host cannot show has been tried on two machines of different architectures, a Raspberry Pi (aarch64) and a PC with WSL2 (amd64), which reached each other over a VPN: the address in the certificate, the limit on the sources of LDAPS, and a cut in the network between the hosts. Not tried yet are two Raspberry Pi on one LAN, and the limit on the sources of LDAPS on the PC, where the firewall of Windows stood in front of it.
 
 ## What the hosts share
 
@@ -100,6 +100,7 @@ To build the host again from nothing, follow [Restoring onto a new host](backup.
   - First see whether replication gets through both ways: run `bin/check_services.sh` on the other host as well. When the other host says `cannot read the other host`, changes do not reach it, and the two catch up once that is fixed.
   - A difference that stays while both hosts read each other does not mend by itself. It can come from a restore of one host while the other kept its data (see [Restoring a pair](backup.md#restoring-a-pair)). Decide which host has the right LDAP directory, then delete the persistent data of the other host and start it, as in [When one host breaks](#when-one-host-breaks).
 - `pair: cannot read the other host`: the other host is down, the network between them is cut, or the other host does not take this one (its `OPENLDAP_ALLOWED_NETWORKS`, or a CA certificate that was not given again after `make certs`).
+  - After a cut in the network, each host gives up the old connection within 5 to 9 minutes and keeps trying to connect again, every 20 seconds and, after 10 minutes, every 70 seconds. Once the network is back, the two hosts catch up within a minute or two, with what was written on either host during the cut. Nothing has to be done by hand.
 
 ## Back to a single host
 
