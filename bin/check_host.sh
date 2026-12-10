@@ -31,9 +31,8 @@ source "${SCRIPT_DIR}/lib/check_tftpboot.sh"
 
 # freerad in the FreeRADIUS image
 FREERAD_UID=101
-# in.tftpd, and PUID of syslog-ng in compose.yaml
+# in.tftpd
 TFTPD_UID=1000
-SYSLOG_UID=1000
 # the role admin in the OpenSSH container
 ADMIN_GID=10001
 
@@ -41,6 +40,7 @@ FREERADIUS_LOG=freeradius/log
 FIRMWARE_DIR=tftpd-hpa/tftpboot/firmware
 CONFIGS_DIR=tftpd-hpa/tftpboot/configs
 INCOMING_DIR=tftpd-hpa/tftpboot/incoming
+SYSLOG_LOG_DIR=syslog-ng/log
 SYSLOG_HOSTS_DIR=syslog-ng/log/Hosts
 LOGROTATE_CONF=logrotate/koitohan
 LOGROTATE_INSTALLED=/etc/logrotate.d/koitohan
@@ -246,16 +246,18 @@ fi
 
 ### syslog-ng/log/Hosts/
 # make up creates it. Docker would create it owned by root, and
-# syslog-ng could not write there.
+# syslog-ng could not write there. syslog-ng runs as the owner of
+# syslog-ng/log (scripts/generate_syslog_owner.sh), which make checks.
 if [[ ! -d "${SYSLOG_HOSTS_DIR}" ]]; then
   skip "${SYSLOG_HOSTS_DIR}: not there yet, make up creates it"
 else
-  OWNER=$(stat -c '%u' "${SYSLOG_HOSTS_DIR}")
-  if [[ "${OWNER}" == "${SYSLOG_UID}" ]]; then
-    ok "${SYSLOG_HOSTS_DIR}: owned by ${OWNER}"
+  SYSLOG_OWNER=$(stat -c '%u:%g' "${SYSLOG_LOG_DIR}")
+  OWNER=$(stat -c '%u:%g' "${SYSLOG_HOSTS_DIR}")
+  if [[ "${OWNER}" == "${SYSLOG_OWNER}" ]]; then
+    ok "${SYSLOG_HOSTS_DIR}: owned by ${OWNER}, as ${SYSLOG_LOG_DIR}"
   else
-    ng "${SYSLOG_HOSTS_DIR}: owned by ${OWNER}, not ${SYSLOG_UID}" \
-      "sudo chown ${SYSLOG_UID}:${SYSLOG_UID} ${SYSLOG_HOSTS_DIR}"
+    ng "${SYSLOG_HOSTS_DIR}: owned by ${OWNER}, not ${SYSLOG_OWNER} as ${SYSLOG_LOG_DIR}" \
+      "sudo chown ${SYSLOG_OWNER} ${SYSLOG_HOSTS_DIR}"
   fi
 fi
 
@@ -264,8 +266,9 @@ fi
 # also where a file belongs. configs/ is checked above: when nothing is
 # mounted, it is meant to be owned by root. A mount point was not made
 # by Docker: a new filesystem is empty and owned by root until the
-# stack or the steps of the design give it an owner.
-SOURCES=$(docker compose config 2> /dev/null | sed -n 's|^ *source: \(/.*\)$|\1|p' | sort -u)
+# stack or the steps of the design give it an owner. The env files are
+# not read: syslog-ng/owner.env does not exist until make.
+SOURCES=$(docker compose config --no-env-resolution 2> /dev/null | sed -n 's|^ *source: \(/.*\)$|\1|p' | sort -u)
 if [[ -z "${SOURCES}" ]]; then
   ng "bind mounts: docker compose config failed" "docker compose config"
 else

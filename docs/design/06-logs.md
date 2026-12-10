@@ -25,7 +25,13 @@
 
 これらの問題を避けるため、ネットワーク機器毎にディレクトリを分けるものとする。
 
-ログファイルの所有者は、コンテナの実行ユーザ（uid/gid 1000）とする。
+ログファイルの所有者は、コンテナの実行ユーザとする。実行ユーザは、`syslog-ng/log` の所有者（リポジトリを置いた Docker ホストのユーザ）とする。
+
+- `scripts/generate_syslog_owner.sh`（`make syslog_owner`。`make` と `make up` が実行する）が `syslog-ng/log` の uid と gid を読み、`syslog-ng/owner.env`（`PUID` と `PGID`）に書く。`compose.yaml` の syslog-ng は、これを `env_file` で読む。`docker compose` を直接実行しても同じ値になる。
+- `make` を実行したユーザではなく、ディレクトリの所有者から取る。`sudo make` や、別の管理者が実行した `make` で値が変わらないようにするためである。
+- 所有者が root なら、生成を断る。syslog-ng が root で動くことになるためである。
+- 以前は uid/gid 1000 に固定していた。Docker ホストのユーザが uid 1000 でないと、syslog-ng が `syslog-ng/log` に書けず、ログが失われる。syslog-ng 自身のエラーを出す先もないので、痕跡が残らない。
+- ファイルとディレクトリの所有者は syslog-ng の設定で指定しない（`owner()` などを空にする）。実行ユーザが作るので、指定しなくてもその所有になる。
 
 **syslog-ng の設定**
 
@@ -34,11 +40,11 @@ destination d_host_logs {
     file("/var/log/Hosts/${SOURCEIP}/${SOURCEIP}.log"
          template("${R_ISODATE} ${HOST} ${MSGHDR}${MESSAGE}\n")
          create-dirs(yes)
-         dir-owner(1000)
-         dir-group(1000)
+         dir-owner()
+         dir-group()
          dir-perm(0755)
-         owner(1000)
-         group(1000)
+         owner()
+         group()
          perm(0644));
 };
 ```
@@ -92,7 +98,7 @@ RFC 5424 の書式を読むこと（ソースの `flags(syslog-protocol)`）は�
 
 | ファイル                                                       | 書き込むプロセス       | 切り替えの方法                               | 保持    |
 | -------------------------------------------------------------- | ---------------------- | -------------------------------------------- | ------- |
-| `syslog-ng/log/Hosts/<address>/<address>.log`                  | syslog-ng（uid 1000）  | 名前を変え、syslog-ng に再オープンを指示する | 1096 日 |
+| `syslog-ng/log/Hosts/<address>/<address>.log`                  | syslog-ng（6.1 節）    | 名前を変え、syslog-ng に再オープンを指示する | 1096 日 |
 | `syslog-ng/log/debug.log`                                      | 同上                   | 同上                                         | 7 日    |
 | `freeradius/log/radius.log`                                    | FreeRADIUS（uid 101）  | 複製して、元のファイルを空にする             | 1096 日 |
 | `freeradius/log/radacct/<client>/auth-detail`、`reply-detail`  | 同上                   | 名前を変える                                 | 1096 日 |
@@ -106,7 +112,7 @@ RFC 5424 の書式を読むこと（ソースの `flags(syslog-protocol)`）は�
 - 日付は、ファイルの中身の日とする（`dateyesterday`）。logrotate は日付が変わった直後に動くので（Raspberry Pi OS では systemd のタイマーで 0 時台）、指定しないと、中身の翌日の日付が付く。
 - gzip で圧縮する。ただし、直前の1日分は圧縮しない（`delaycompress`）。切り替えの直後に届く書き込みを受けるためであり、前日のログをそのまま `grep` できる利点もある。
 - 空のファイルは切り替えない（`notifempty`）。ログを送らなかった日のファイルは作られない。
-- ログの所有者は root ではないので、`su` でコンテナの実行ユーザに切り替えて操作する。Docker ホストにその名前のユーザがあるとは限らないため、数値で指定する。圧縮したファイルも元と同じ所有者とパーミッションになるので、機器のログは、圧縮後も利用者作業用コンテナから読める（7 節）。`postrotate` のスクリプトは root で動く。
+- ログの所有者は root ではないので、`su` でコンテナの実行ユーザに切り替えて操作する。Docker ホストにその名前のユーザがあるとは限らないため、数値で指定する。syslog-ng の uid と gid は `syslog-ng/owner.env` から取る（以下の例は uid 1000 の場合）。圧縮したファイルも元と同じ所有者とパーミッションになるので、機器のログは、圧縮後も利用者作業用コンテナから読める（7 節）。`postrotate` のスクリプトは root で動く。
 - logrotate は、初めて見たファイルについては状態を記録するだけで、切り替えは翌日から始める。
 
 **syslog-ng**
@@ -171,7 +177,7 @@ TFTP には認証がなく、69/udp に到達できる相手は誰でも `config
 次の方式は採用しなかった。
 
 - ext4 のプロジェクトクォータ: ルートファイルシステムの機能を有効にする必要があり、導入の手間が大きい。
-- uid 1000 のユーザークォータ: syslog-ng や利用者自身の書き込みも制限してしまう。
+- uid 1000 のユーザークォータ: Docker ホストのユーザが uid 1000 なら、syslog-ng やそのユーザ自身の書き込みも制限してしまう。
 - tmpfs: 再起動でバックアップが失われる。
 
 **1ファイルのサイズ**

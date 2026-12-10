@@ -96,10 +96,10 @@ services:
     image: lscr.io/linuxserver/syslog-ng:4.11.0-r0-ls205
     container_name: ${SYSLOG_CONTAINER_NAME}
     #read_only: true
-    #user: 1000:1000
+    # PUID and PGID: the owner of syslog-ng/log, which syslog-ng writes
+    # to (make syslog_owner)
+    env_file: ./syslog-ng/owner.env
     environment:
-      - PUID=1000
-      - PGID=1000
       - TZ=${TZ}
       - LOG_TO_STDOUT= #optional
     volumes:
