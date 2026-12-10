@@ -24,6 +24,7 @@
 /tests/generated/
 
 /syslog-ng/log/*
+/syslog-ng/owner.env
 /syslog-ng/config/*
 !/syslog-ng/config/syslog-ng.conf
 

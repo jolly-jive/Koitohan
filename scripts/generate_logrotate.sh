@@ -24,9 +24,10 @@ KEEP_DAYS=1096
 # debug.log takes every message of every device a second time
 KEEP_DAYS_DEBUG=7
 
-# the users the containers write as: PUID and PGID of syslog-ng in
-# compose.yaml, and freerad of the FreeRADIUS image
-SYSLOG_OWNER='1000 1000'
+# the users the containers write as: PUID and PGID of syslog-ng (the
+# owner of syslog-ng/log, scripts/generate_syslog_owner.sh), and freerad
+# of the FreeRADIUS image
+SYSLOG_OWNER_ENV="${GENERATED_ROOT}/syslog-ng/owner.env"
 FREERADIUS_OWNER='101 101'
 # syslogd in the tftpd-hpa container stays root
 TFTP_OWNER='0 0'
@@ -39,6 +40,19 @@ if [[ -z "${SYSLOG_CONTAINER_NAME:-}" ]]; then
   echo "SYSLOG_CONTAINER_NAME is not set in .env." >&2
   exit 1
 fi
+
+if [[ ! -f "${SYSLOG_OWNER_ENV}" ]]; then
+  echo "${SYSLOG_OWNER_ENV} is missing. Run make syslog_owner first." >&2
+  exit 1
+fi
+PUID=''
+PGID=''
+source "${SYSLOG_OWNER_ENV}"
+if [[ ! "${PUID}" =~ ^[0-9]+$ || ! "${PGID}" =~ ^[0-9]+$ ]]; then
+  echo "${SYSLOG_OWNER_ENV} has no PUID or PGID in numbers." >&2
+  exit 1
+fi
+SYSLOG_OWNER="${PUID} ${PGID}"
 
 REOPEN="docker exec ${SYSLOG_CONTAINER_NAME} syslog-ng-ctl reopen --control=/config/syslog-ng.ctl > /dev/null"
 

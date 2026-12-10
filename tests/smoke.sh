@@ -1010,7 +1010,8 @@ function check_tftp_uploads() {
     && tftp_refused "${RC}" && OUT='refused'
   check_found 'tftp upload' 'firmware' 'refused' "${OUT}"
 
-  OUT=$(docker compose -f compose.yaml config 2>&1 | awk '
+  # syslog-ng/owner.env of compose.yaml is not there before make
+  OUT=$(docker compose -f compose.yaml config --no-env-resolution 2>&1 | awk '
     /^  [^ ]/ { SERVICE = $1 }
     $1 == "-" { TARGET = "" }
     SERVICE == "tftpd-hpa:" && $1 == "target:" { TARGET = $2 }
@@ -1386,7 +1387,8 @@ echo koitohan-smoke > "${KOITOHAN_GENERATED_ROOT}/tftpboot/firmware/smoke.txt"
 if ! { scripts/create_certs.sh > /dev/null 2>&1 \
        && scripts/generate_ldap_base.sh \
        && scripts/generate_freeradius_ldap.sh \
-       && scripts/generate_device_networks.sh; }; then
+       && scripts/generate_device_networks.sh \
+       && scripts/generate_syslog_owner.sh; }; then
   echo 'could not generate the files of the test stack'
   exit 1
 fi

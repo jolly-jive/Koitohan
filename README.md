@@ -112,12 +112,13 @@ RADIUS accounting (1813/udp) is not provided. The logins are recorded in the det
 ## Commands
 
 ```sh
-make                    # private_dirs + certs + ldap_dir + freeradius_conf + device_networks + ssh_hostkeys + logrotate_conf
+make                    # private_dirs + certs + ldap_dir + freeradius_conf + device_networks + syslog_owner + ssh_hostkeys + logrotate_conf
 make private_dirs       # close the directories of keys (CA/, openssh/hostkeys/) to everyone but their owner
 make certs              # private CA, server and client certificates
 make ldap_dir           # LDIF files for OUs, roles and the password policy
 make freeradius_conf    # FreeRADIUS LDAP module config and clients.conf
 make device_networks    # the device networks, in the config of syslog-ng
+make syslog_owner       # the user syslog-ng runs as: the owner of syslog-ng/log
 make ssh_hostkeys       # sshd host keys (kept if they already exist)
 make logrotate_conf     # config for logrotate on the Docker host
 make host_check         # check the state of the Docker host that make does not make

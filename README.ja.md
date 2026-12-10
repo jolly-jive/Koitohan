@@ -112,12 +112,13 @@ RADIUS アカウンティング(1813/udp)は提供していません。ログイ
 ## コマンド
 
 ```sh
-make                    # private_dirs + certs + ldap_dir + freeradius_conf + device_networks + ssh_hostkeys + logrotate_conf
+make                    # private_dirs + certs + ldap_dir + freeradius_conf + device_networks + syslog_owner + ssh_hostkeys + logrotate_conf
 make private_dirs       # 鍵のディレクトリ(CA/、openssh/hostkeys/)を、所有者しか入れないようにする
 make certs              # プライベート CA、サーバー証明書、クライアント証明書
 make ldap_dir           # OU、ロール、パスワードポリシーの LDIF
 make freeradius_conf    # FreeRADIUS の LDAP モジュール設定と clients.conf
 make device_networks    # syslog-ng に渡す、機器のネットワークの設定
+make syslog_owner       # syslog-ng の実行ユーザ(syslog-ng/log の所有者)
 make ssh_hostkeys       # sshd のホスト鍵(すでにあれば作り直さない)
 make logrotate_conf     # Docker ホストの logrotate に渡す設定
 make host_check         # Docker ホストの状態のうち、make が作らないものを確かめる

@@ -86,6 +86,10 @@ services:
 
   syslog-ng:
     container_name: !reset null
+    # the owner of tests/generated/syslog-ng/log, which the test makes
+    # (scripts/generate_syslog_owner.sh with KOITOHAN_GENERATED_ROOT)
+    env_file: !override
+      - ./tests/generated/syslog-ng/owner.env
     volumes:
       # these keep the test out of syslog-ng/config and syslog-ng/log.
       # The test makes tests/generated/syslog-ng/log/Hosts before the

@@ -4,9 +4,9 @@ ENV_FILE := .env
 # half-written file does not pass for an up-to-date one on the next run.
 .DELETE_ON_ERROR:
 
-.PHONY: all private_dirs certs ldap_dir freeradius_conf device_networks ssh_hostkeys logrotate_conf host_check test clean up down
+.PHONY: all private_dirs certs ldap_dir freeradius_conf device_networks syslog_owner ssh_hostkeys logrotate_conf host_check test clean up down FORCE
 
-all: private_dirs certs ldap_dir freeradius_conf device_networks ssh_hostkeys logrotate_conf
+all: private_dirs certs ldap_dir freeradius_conf device_networks syslog_owner ssh_hostkeys logrotate_conf
 
 ### settings
 # Not made: a new Koitohan copies .env.sample, and one with a new SD card
@@ -68,6 +68,19 @@ device_networks: $(DEVICE_NETWORKS_FILES)
 $(DEVICE_NETWORKS_FILES) &: $(ENV_FILE) scripts/generate_device_networks.sh
 	./scripts/generate_device_networks.sh
 
+### the user of syslog-ng
+# The owner of syslog-ng/log, for env_file of syslog-ng in compose.yaml.
+# Run every time: a chown touches no prerequisite. The script writes the
+# file only when the owner has changed.
+SYSLOG_OWNER_ENV := syslog-ng/owner.env
+
+syslog_owner: $(SYSLOG_OWNER_ENV)
+
+$(SYSLOG_OWNER_ENV): FORCE
+	./scripts/generate_syslog_owner.sh
+
+FORCE:
+
 ### sshd host keys
 SSH_HOSTKEYS := \
 	openssh/hostkeys/ssh_host_ed25519_key \
@@ -85,7 +98,7 @@ LOGROTATE_CONF := logrotate/koitohan
 
 logrotate_conf: $(LOGROTATE_CONF)
 
-$(LOGROTATE_CONF): $(ENV_FILE) scripts/generate_logrotate.sh
+$(LOGROTATE_CONF): $(ENV_FILE) $(SYSLOG_OWNER_ENV) scripts/generate_logrotate.sh
 	./scripts/generate_logrotate.sh
 
 ### state of the Docker host
@@ -105,6 +118,7 @@ clean:
 	rm -f $(FREERADIUS_LDAP)
 	rm -f $(DEVICE_NETWORKS_FILES)
 	rm -f $(LOGROTATE_CONF)
+	rm -f $(SYSLOG_OWNER_ENV)
 
 ### up and down
 # Docker would create a missing source of a bind mount as root
@@ -115,7 +129,7 @@ REPLICATION_CERT := CA/openldap_replication.crt
 $(SYSLOG_HOSTS_DIR):
 	mkdir -p $@
 
-up: private_dirs freeradius_conf device_networks ssh_hostkeys | $(SYSLOG_HOSTS_DIR)
+up: private_dirs freeradius_conf device_networks syslog_owner ssh_hostkeys | $(SYSLOG_HOSTS_DIR)
 	@test -f $(REPLICATION_CERT) || { echo "$(REPLICATION_CERT) is missing. Run 'make' first."; exit 1; }
 	docker compose up -d
 
