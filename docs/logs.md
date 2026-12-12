@@ -27,6 +27,14 @@ The files under `freeradius/log/` belong to uid 101. Read them with `sudo`.
 
 SSH logins are not logged to a file. See them with `docker compose logs openssh`.
 
+What syslog-ng says about itself, such as an error in writing a log, is not in these files either. When the logs of a device stop arriving, look at `docker compose logs syslog-ng`. A file that syslog-ng cannot write shows like this.
+
+```
+[2026-12-11T08:12:30.127098] Error opening file for writing; filename='/var/log/Hosts/192.0.2.1/192.0.2.1.log', error='Permission denied (13)'
+```
+
+Earlier versions kept these messages in `syslog-ng/config/log/`, which nothing writes now. Remove it once you no longer need what is in it: `rm -r syslog-ng/config/log`.
+
 ## Rotation
 
 logrotate on the Docker host rotates the files in the table above once a day. `make` generates its configuration as `logrotate/koitohan`. Put it where logrotate reads it.
@@ -56,7 +64,7 @@ sudo install -m 644 -o root -g root logrotate/koitohan /etc/logrotate.d/koitohan
 
 ## Standard output of the containers
 
-The logs you read with `docker compose logs` (SSH logins, OpenLDAP, TFTP transfers) are kept by the logging driver of Docker. Of these, only the TFTP transfers are kept in a file as well. `compose.yaml` names no driver and follows the configuration of the Docker host.
+The logs you read with `docker compose logs` (SSH logins, OpenLDAP, TFTP transfers, the messages of syslog-ng itself) are kept by the logging driver of Docker. Of these, only the TFTP transfers are kept in a file as well. `compose.yaml` names no driver and follows the configuration of the Docker host.
 
 The default driver of Docker (`json-file`) keeps logs without limit unless you set one. Choose a driver with a limit in `/etc/docker/daemon.json`. For example, this sends the logs to the journal of systemd.
 

@@ -30,7 +30,7 @@
 - `scripts/generate_syslog_owner.sh`（`make syslog_owner`。`make` と `make up` が実行する）が `syslog-ng/log` の uid と gid を読み、`syslog-ng/owner.env`（`PUID` と `PGID`）に書く。`compose.yaml` の syslog-ng は、これを `env_file` で読む。`docker compose` を直接実行しても同じ値になる。
 - `make` を実行したユーザではなく、ディレクトリの所有者から取る。`sudo make` や、別の管理者が実行した `make` で値が変わらないようにするためである。
 - 所有者が root なら、生成を断る。syslog-ng が root で動くことになるためである。
-- 以前は uid/gid 1000 に固定していた。Docker ホストのユーザが uid 1000 でないと、syslog-ng が `syslog-ng/log` に書けず、ログが失われる。syslog-ng 自身のエラーを出す先もないので、痕跡が残らない。
+- 以前は uid/gid 1000 に固定していた。Docker ホストのユーザが uid 1000 でないと、syslog-ng が `syslog-ng/log` に書けず、ログが失われる。syslog-ng 自身のエラーは、文書にない `syslog-ng/config/log/` にだけ残っていた（6.4 節）。
 - ファイルとディレクトリの所有者は syslog-ng の設定で指定しない（`owner()` などを空にする）。実行ユーザが作るので、指定しなくてもその所有になる。
 
 **syslog-ng の設定**
@@ -230,7 +230,15 @@ TFTP には認証がなく、69/udp に到達できる相手は誰でも `config
 
 ### 6.4 コンテナの標準出力
 
-ファイルに書かれず、コンテナの標準出力にだけ出るログがある。利用者作業用コンテナのログインの記録（sshd、`nslcd`、PAM。7.9 節）と、OpenLDAP のログが、これにあたる。tftpd-hpa の転送の記録も標準出力に出るが、同じものをファイルにも保存している（6.3 節）。
+ファイルに書かれず、コンテナの標準出力にだけ出るログがある。利用者作業用コンテナのログインの記録（sshd、`nslcd`、PAM。7.9 節）と、OpenLDAP のログと、syslog-ng 自身のメッセージ（ログの書き込みのエラー、起動と停止など）が、これにあたる。tftpd-hpa の転送の記録も標準出力に出るが、同じものをファイルにも保存している（6.3 節）。
+
+**syslog-ng 自身のメッセージ**
+
+- イメージは syslog-ng を `--stderr` で起動し、その出力を `s6-log` に渡す。`syslog-ng.conf` には `internal()` のソースを置かないので、syslog-ng 自身のメッセージはこの経路に出る。
+- `compose.yaml` で `LOG_TO_STDOUT=true` とし、`s6-log` にコンテナの標準出力へ書かせる。ほかのサービスと同じく `docker compose logs syslog-ng` で読める。
+- 以前は `LOG_TO_STDOUT` を指定せず、`s6-log` が `/config/log/`（ホストの `syslog-ng/config/log/`）に書いていた。どの文書にも書いておらず、こいとはん管理者が気づけなかった。Docker ホストのユーザが uid 1000 でなかったときに syslog-ng がログを書けなかった件（6.1 節）も、エラーはここに残っていた。保持は `s6-log` が決めていて（10MB を 30 ファイル）、6.2 節のローテーションとも Docker のログドライバとも別の仕組みになっていた。今は何も書かないが、スクリプトでは消さない（運用ガイドに消し方を書く）。
+- 10 分ごとの統計の行（`Log statistics`）は出さない（`options` の `stats(freq(0))`）。以前の記録では大半をこの行が占め、エラーが埋もれていた。受け取った数は、制御ソケット（`syslog-ng-ctl stats`）でいつでも読める。稼働の確認（8 節）とスモークテストは、こちらを使う。
+- `internal()` のソースを足してファイルに書く形は採らなかった。メッセージが標準エラーではなくそのソースへ流れ、書き込みに失敗している当のログの置き場所に、失敗の記録を書くことになるためである。
 
 これらの保存と上限は Docker のログドライバに任せ、`compose.yaml` には `logging:` を書かない。全サービスに共通の設定を置くことを検討したが、次の理由で見送った。
 
