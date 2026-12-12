@@ -50,6 +50,9 @@ export OPENSSH_EGRESS='none'
 # no other host of a pair reaches OpenLDAP, as .env.sample has it. One
 # check sets addresses on a container of its own.
 export OPENLDAP_ALLOWED_NETWORKS='none'
+# the host name of openssh as .env.sample has it, which
+# bin/check_services.sh warns of in a pair
+export OPENSSH_HOSTNAME='koitohan'
 # The address that the other host of a pair would connect to (in the
 # server certificate), and the other host itself: none until the last
 # check. The other host has a CA of its own (PEER_ROOT), as it would.
@@ -2507,8 +2510,15 @@ description: after the restart of host A
 EOF' > /dev/null
 check_pair_same 'restarted A'
 
-# bin/check_services.sh compares the two hosts, entry by entry.
-check_found 'services' 'pair same' 'OK    pair: the same' "$(services_pair)"
+# bin/check_services.sh compares the two hosts, entry by entry. The host
+# name of openssh, that of .env.sample, would not tell the two apart;
+# a name of its own does.
+OUT=$(services_pair)
+check_found 'services' 'pair same' 'OK    pair: the same' "${OUT}"
+check_found 'services' 'pair hostname' 'WARN  pair: the host name of openssh is koitohan, as in .env.sample' "${OUT}"
+OPENSSH_HOSTNAME='koitohan-a' "${COMPOSE[@]}" up -d --no-deps --force-recreate openssh > /dev/null 2>&1
+check_found 'services' 'pair hostname' 'OK    pair: the host name of openssh is koitohan-a' "$(services_pair)"
+"${COMPOSE[@]}" up -d --no-deps --force-recreate openssh > /dev/null 2>&1
 
 # A restore in a pair, as docs/backup.md has it: host A from the
 # backup, host B deleted, both started. A user deleted after the backup

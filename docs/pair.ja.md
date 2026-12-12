@@ -28,6 +28,7 @@
 | `OPENSSH_HOSTNAME`          | 台ごとの名前                   | 別の名前                       |
 
 - アドレスは IPv4 で、2台が互いにつなぐときのアドレスです。`OPENLDAP_HOST_ADDRESS` は OpenLDAP の証明書に入り、相手の台がそれを確かめます。
+- `OPENSSH_HOSTNAME` はプロンプトに出て、ユーザーがどちらの台にいるかを見分ける名前です。`.env.sample` のままの `koitohan` だと、[稼働の確認](monitoring.ja.md)が WARN を出します。
 - `LDAP_DOMAIN` は、2台で同じにしてください。
 - 2台のあいだで 636/tcp が通るようにしてください。
 - パスワードポリシーは LDAP ディレクトリの中にあるので、2台で共有されます。変えるときは、片方の台で変えてください(「[パスワードポリシー](configuration.ja.md#パスワードポリシー)」を参照)。
