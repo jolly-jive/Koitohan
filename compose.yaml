@@ -101,7 +101,10 @@ services:
     env_file: ./syslog-ng/owner.env
     environment:
       - TZ=${TZ}
-      - LOG_TO_STDOUT= #optional
+      # The messages of syslog-ng itself (errors in writing a log, among
+      # them) go to the log of the container, as the other services do.
+      # Without this, s6-log of the image keeps them in syslog-ng/config/log.
+      - LOG_TO_STDOUT=true
     volumes:
       - ./syslog-ng/config:/config
       - ./syslog-ng/log:/var/log # better on NVMe

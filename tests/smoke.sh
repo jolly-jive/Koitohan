@@ -749,6 +749,42 @@ function check_syslog_sender() {
   report 'syslog sender' "${NAME}" 'kept by source address and time of receipt' "${WHY}" "${LINE}"
 }
 
+# What syslog-ng says about itself goes to the log of the container
+# (LOG_TO_STDOUT in compose.yaml): an error in writing a log is not kept
+# out of sight. The log of the Docker host is made read-only for a
+# moment, and syslog-ng is told to open it again and given a message.
+# The file is given back, and opened again, for the checks after this.
+function check_syslog_internal() {
+  local ADDR LOG FILE TRY OUT='' GOT='' WHY=''
+
+  ADDR=$(address_of syslog-ng)
+  LOG=$(syslog_log_of_host)
+  FILE="${KOITOHAN_GENERATED_ROOT}/syslog-ng/log/Hosts/${LOG}"
+  if [[ -z "${ADDR}" || -z "${LOG}" ]]; then
+    WHY='could not find the address or the gateway of syslog-ng'
+  elif [[ ! -f "${FILE}" ]] || ! chmod 0444 "${FILE}"; then
+    WHY="could not make ${FILE} read-only"
+  elif ! "${COMPOSE[@]}" exec -T syslog-ng syslog-ng-ctl reopen --control=/config/syslog-ng.ctl > /dev/null 2>&1; then
+    WHY='could not tell syslog-ng to open its files again'
+  elif ! echo "<134>Jan  1 00:00:00 smoke-internal smoke: koitohan-smoke [internal]" 2> /dev/null \
+           > "/dev/udp/${ADDR}/1514"; then
+    WHY='could not send the message'
+  else
+    for (( TRY = 1; TRY <= 10; TRY++ )); do
+      OUT=$("${COMPOSE[@]}" logs --no-log-prefix syslog-ng 2>&1)
+      GOT=$(grep -F "/var/log/Hosts/${LOG}" <<< "${OUT}" | grep -F 'Permission denied')
+      [[ -n "${GOT}" ]] && break
+      sleep 1
+    done
+    [[ -n "${GOT}" ]] || WHY='expected the error in writing the log in the log of the container'
+  fi
+  if [[ -f "${FILE}" ]]; then
+    chmod 0644 "${FILE}"
+    "${COMPOSE[@]}" exec -T syslog-ng syslog-ng-ctl reopen --control=/config/syslog-ng.ctl > /dev/null 2>&1
+  fi
+  report 'syslog internal' 'denied' 'in the log of the container' "${WHY}" "${GOT:-$(tail -n 5 <<< "${OUT}")}"
+}
+
 # Fetches a file over TFTP from the Docker host to the address of the
 # container. EXPECT is a fixed string to find in the file, or 'timed out'.
 # A transfer times out as well when in.tftpd does not answer at all, so
@@ -1578,6 +1614,7 @@ check_radius_networks allowed 'Accept'
 check_syslog_networks allowed 'received'
 check_syslog_networks allowed-tcp 'received' tcp
 check_syslog_sender allowed
+check_syslog_internal
 check_tftp_networks allowed 'koitohan-smoke'
 check_ntp networks allowed 'served'
 check_tftp_log

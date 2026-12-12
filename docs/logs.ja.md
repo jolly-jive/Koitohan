@@ -27,6 +27,14 @@
 
 SSH のログインの記録はファイルには保存されません。`docker compose logs openssh` で確認します。
 
+syslog-ng 自身のメッセージ(ログの書き込みのエラーなど)も、これらのファイルには入りません。機器のログが届かなくなったときは、`docker compose logs syslog-ng` を見てください。syslog-ng がファイルに書けないときは、次のように出ます。
+
+```
+[2026-12-11T08:12:30.127098] Error opening file for writing; filename='/var/log/Hosts/192.0.2.1/192.0.2.1.log', error='Permission denied (13)'
+```
+
+以前の版は、これらのメッセージを `syslog-ng/config/log/` に残していました。今は何も書き込まないので、中身が要らなくなったら消してください(`rm -r syslog-ng/config/log`)。
+
 ## ローテーション
 
 上の表のファイルは、Docker ホストの logrotate が1日ごとに切り替えます。設定は `make` が `logrotate/koitohan` に生成するので、logrotate が読む場所に置いてください。
@@ -56,7 +64,7 @@ sudo install -m 644 -o root -g root logrotate/koitohan /etc/logrotate.d/koitohan
 
 ## コンテナの標準出力
 
-`docker compose logs` で読むログ(SSH のログイン、OpenLDAP、TFTP の転送)は、Docker のログドライバが保存します。このうち TFTP の転送だけは、同じものがファイルにも残ります。`compose.yaml` はドライバを指定せず、Docker ホストの設定に従います。
+`docker compose logs` で読むログ(SSH のログイン、OpenLDAP、TFTP の転送、syslog-ng 自身のメッセージ)は、Docker のログドライバが保存します。このうち TFTP の転送だけは、同じものがファイルにも残ります。`compose.yaml` はドライバを指定せず、Docker ホストの設定に従います。
 
 Docker の既定のドライバ(`json-file`)は、上限を指定しないかぎり、ログを際限なく残します。`/etc/docker/daemon.json` で、上限のあるドライバにしておいてください。たとえば、systemd の journal に送るには次のようにします。
 
