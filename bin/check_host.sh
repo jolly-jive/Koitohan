@@ -268,6 +268,14 @@ fi
 # by Docker: a new filesystem is empty and owned by root until the
 # stack or the steps of the design give it an owner. The env files are
 # not read: syslog-ng/owner.env does not exist until make.
+#
+# Two may be missing before the first make up, right after a clone:
+# make up makes syslog-ng/log/Hosts before Docker would, and
+# openldap/data, which git does not keep, is given to OpenLDAP at every
+# start, whoever made it. Once there, they are checked as the others.
+# A .gitkeep in openldap/data would not do: git pull could not write
+# it into the directory of OpenLDAP (uid 100) on a running host.
+MADE_AT_START=("${SYSLOG_HOSTS_DIR}" openldap/data)
 SOURCES=$(docker compose config --no-env-resolution 2> /dev/null | sed -n 's|^ *source: \(/.*\)$|\1|p' | sort -u)
 if [[ -z "${SOURCES}" ]]; then
   ng "bind mounts: docker compose config failed" "docker compose config"
@@ -277,6 +285,7 @@ else
     [[ "${SOURCE}" == "${ROOT_DIR}/${CONFIGS_DIR}" ]] && continue
     findmnt -M "${SOURCE}" > /dev/null 2>&1 && continue
     if [[ ! -e "${SOURCE}" ]]; then
+      [[ " ${MADE_AT_START[*]} " == *" ${SOURCE#${ROOT_DIR}/} "* ]] && continue
       BAD_SOURCES+=("${SOURCE#${ROOT_DIR}/} (missing)")
     elif [[ -d "${SOURCE}" && $(stat -c '%u' "${SOURCE}") == 0 && -r "${SOURCE}" && -z "$(ls -A "${SOURCE}")" ]]; then
       BAD_SOURCES+=("${SOURCE#${ROOT_DIR}/} (an empty directory owned by root)")
