@@ -48,6 +48,8 @@ DISK_WARN_PERCENT=90
 CERT_WARN_DAYS=30
 # for each request into a container
 TIMEOUT=20
+# OPENSSH_HOSTNAME of .env.sample: change both together
+SAMPLE_OPENSSH_HOSTNAME='koitohan'
 
 # in.tftpd
 TFTPD_UID=1000
@@ -194,6 +196,24 @@ else
     warn "pair: differs from the other host (${PEER})" \
       "${ONLY_HERE[@]}" "${ONLY_THERE[@]}" \
       'See "When the two hosts differ" in docs/pair.md.'
+  fi
+fi
+
+# The host name of openssh, in the prompt, tells the users which host of
+# the pair they are on. The one of .env.sample is likely the same on the
+# other host. A single host may keep it.
+if [[ -n "${PEER}" && "${PEER}" != none ]]; then
+  if ! running openssh; then
+    skip 'pair: openssh is not running, its host name not checked'
+  else
+    NAME=$(docker inspect -f '{{.Config.Hostname}}' "${CONTAINER[openssh]}" 2> /dev/null)
+    if [[ "${NAME}" == "${SAMPLE_OPENSSH_HOSTNAME}" ]]; then
+      warn "pair: the host name of openssh is ${NAME}, as in .env.sample" \
+        'Give each host a name of its own in OPENSSH_HOSTNAME of .env, then make up.' \
+        'See "Settings" in docs/pair.md.'
+    else
+      ok "pair: the host name of openssh is ${NAME:-unknown}"
+    fi
   fi
 fi
 

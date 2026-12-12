@@ -28,6 +28,7 @@ Set these in `.env` on each host.
 | `OPENSSH_HOSTNAME`          | a name of its own              | another name                   |
 
 - The addresses are IPv4, the ones that the two hosts reach each other at. `OPENLDAP_HOST_ADDRESS` goes into the certificate of OpenLDAP, and the other host checks it.
+- `OPENSSH_HOSTNAME` is in the prompt, and tells the users which host they are on. [Checking the services](monitoring.md) warns while it is still `koitohan` of `.env.sample`.
 - `LDAP_DOMAIN` has to be the same on both hosts.
 - 636/tcp has to get through between the two hosts.
 - The password policy is in the LDAP directory, so it is shared. Change it on one host (see [Password policy](configuration.md#password-policy)).
