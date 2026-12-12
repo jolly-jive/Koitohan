@@ -26,7 +26,10 @@ These are left out:
 
 Run `bin/backup.sh` on the Docker host while the stack is running. Give it the directory to write to. Without one, it writes to `/var/backups/koitohan`, which is where `bin/bootstrap.sh` looks after a new SD card (see [Replacing the SD card or the NVMe](#replacing-the-sd-card-or-the-nvme)).
 
+`bin/backup.sh` does not make the directory. When it is missing, the disk meant to be there is often not mounted, and making it would put the backups on the SD card without a word. Make it once, for you alone. If you put the data on the NVMe ([Putting the data on the NVMe](storage.md)), its steps have made it already.
+
 ```sh
+sudo install -d -m 700 -o "$USER" -g "$USER" /var/backups/koitohan   # once
 bin/backup.sh /var/backups/koitohan
 ```
 
@@ -48,12 +51,7 @@ The archive is not encrypted. It holds the shared secrets of the devices, the ho
 
 ### Running it every day
 
-Add a line to the crontab of a Koitohan administrator who can run `docker` (`crontab -e`). Replace `/path/to/koitohan` with the directory of the repository. This example takes a backup at 3:30 every day, keeps 14 of them, and sends the output to the journal of the host.
-
-```sh
-# prepare the directory once
-sudo install -d -m 700 -o "$USER" -g "$USER" /var/backups/koitohan
-```
+Add a line to the crontab of a Koitohan administrator who can run `docker` (`crontab -e`). Replace `/path/to/koitohan` with the directory of the repository. This example takes a backup at 3:30 every day, keeps 14 of them, and sends the output to the journal of the host. Make the directory first ([Taking a backup](#taking-a-backup)).
 
 ```
 30 3 * * * /path/to/koitohan/bin/backup.sh -k 14 /var/backups/koitohan 2>&1 | logger -t koitohan-backup
@@ -121,6 +119,7 @@ With the data on the NVMe ([Data on the NVMe](storage.md)), a new SD card loses 
 - Once the stack is up, delete the archive in `bootstrap/`, so that it is not taken for one to restore the next time.
 - Give it another directory if the archives are elsewhere: `bin/bootstrap.sh <directory>`.
 - It tells you when `.env` lacks a variable that `.env.sample` has, as an archive of an earlier version may. It adds nothing.
+- Without `/var/lib/docker` (a new NVMe, or a new host), the first `make up` downloads and builds the images again. It needs the Internet: Docker Hub (`alpine` and the base image of FreeRADIUS), `lscr.io` (syslog-ng), the package mirrors of Alpine, and `www.openwall.com` (the source of passwdqc, for OpenSSH). When one of them does not answer, `make up` stops; running it again usually goes through.
 
 ### A new SD card
 
@@ -179,6 +178,8 @@ make up
 ```
 
 Put the firmware back as well.
+
+In a pair, the second `bin/bootstrap.sh` does not put back the LDAP directory, as in [A new NVMe](#a-new-nvme): it stops, and the host receives everything from the other one at `make up`. Give the CAs to each other first, as for [A new SD card](#a-new-sd-card): the host receives nothing until the other host has its new CA. While it waits, its OpenSSH restarts again and again (step 5 of [Making a pair](pair.md#making-a-pair-from-a-running-koitohan)).
 
 ## Restoring the LDAP directory only
 

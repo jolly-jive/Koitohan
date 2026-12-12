@@ -52,7 +52,7 @@ Host A is the Koitohan that runs now. Host B is new.
    make down && make up
    ```
 
-5. On host B, start the stack. Its OpenLDAP is empty, and receives the whole LDAP directory from host A before it serves anything. Until then, FreeRADIUS on host B does not answer and nobody can log in over SSH there. Its log says when it is done:
+5. On host B, start the stack. Its OpenLDAP is empty, and receives the whole LDAP directory from host A before it serves anything. Until then, FreeRADIUS on host B does not answer and nobody can log in over SSH there. OpenSSH there gives up waiting after about 90 seconds and is started again by Docker, until the data is here, so `bin/check_services.sh` shows `restarted N times` for it later: nothing is wrong. Host B receives nothing until host A has its CA (step 3). Its log says when it is done:
 
    ```sh
    make up
