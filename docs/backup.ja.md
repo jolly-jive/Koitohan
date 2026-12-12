@@ -26,7 +26,10 @@
 
 スタックが起動している状態で、Docker ホストで `bin/backup.sh` を実行します。書き出す先のディレクトリを渡します。渡さなければ `/var/backups/koitohan` に書きます。SD カードを替えたあとに `bin/bootstrap.sh` が探す場所です(「[SD カードや NVMe を替えたとき](#sd-カードや-nvme-を替えたとき)」)。
 
+`bin/backup.sh` はディレクトリを作りません。ディレクトリがないのは、そこにマウントするはずのディスクがマウントされていないことが多く、作ってしまうと、バックアップが何も言わずに SD カードへ書かれるからです。最初に1回だけ、自分だけが入れる形で作ってください。データを NVMe に置いたときは(「[データを NVMe に置く](storage.ja.md)」)、その手順で作ってあります。
+
 ```sh
+sudo install -d -m 700 -o "$USER" -g "$USER" /var/backups/koitohan   # 最初に1回だけ
 bin/backup.sh /var/backups/koitohan
 ```
 
@@ -48,12 +51,7 @@ bin/backup.sh -k 14 /var/backups/koitohan
 
 ### 毎日実行する
 
-`docker` を実行できるこいとはん管理者の crontab(`crontab -e`)に1行足します。`/path/to/koitohan` はリポジトリのディレクトリに書き換えてください。毎日 3 時 30 分にバックアップを取り、14 個を残し、出力をホストのジャーナルに送る例です。
-
-```sh
-# ディレクトリは最初に1回だけ用意する
-sudo install -d -m 700 -o "$USER" -g "$USER" /var/backups/koitohan
-```
+`docker` を実行できるこいとはん管理者の crontab(`crontab -e`)に1行足します。`/path/to/koitohan` はリポジトリのディレクトリに書き換えてください。毎日 3 時 30 分にバックアップを取り、14 個を残し、出力をホストのジャーナルに送る例です。ディレクトリは先に作っておきます(「[バックアップを取る](#バックアップを取る)」)。
 
 ```
 30 3 * * * /path/to/koitohan/bin/backup.sh -k 14 /var/backups/koitohan 2>&1 | logger -t koitohan-backup
@@ -121,6 +119,7 @@ sudo install -d -m 700 -o "$USER" -g "$USER" /var/backups/koitohan
 - スタックが起動したら、`bootstrap/` のアーカイブは消してください。次のときに、戻してよいものと取り違えないためです。
 - アーカイブがほかの場所にあれば、そのディレクトリを渡します: `bin/bootstrap.sh <ディレクトリ>`。
 - `.env.sample` にある変数が `.env` になければ、知らせます(以前の版のアーカイブで起きます)。書き足しはしません。
+- `/var/lib/docker` が失われたとき(NVMe を替えたとき、新しい台)は、最初の `make up` がイメージを取り直し、ビルドし直します。インターネットにつながっている必要があります。取りに行く先は、Docker Hub(`alpine` と FreeRADIUS の土台のイメージ)、`lscr.io`(syslog-ng)、Alpine のパッケージのミラー、`www.openwall.com`(OpenSSH が使う passwdqc のソース)です。どれかが応えないと `make up` は止まります。たいていは、もう一度実行すれば通ります。
 
 ### SD カードを替えた
 
@@ -179,6 +178,8 @@ make up
 ```
 
 ファームウェアも戻します。
+
+冗長構成の台では、2回目の `bin/bootstrap.sh` は、「[NVMe を替えた](#nvme-を替えた)」と同じく LDAP ディレクトリを戻さずに止まり、台は `make up` のあとでもう片方の台からすべてを受け取ります。その前に、「[SD カードを替えた](#sd-カードを替えた)」のとおりに CA を互いに渡してください。もう片方の台が新しい CA を持つまで、受け取りは始まりません。待つあいだ、この台の OpenSSH は起動し直しを繰り返します(「[稼働中の Koitohan から対を作る](pair.ja.md#稼働中の-koitohan-から対を作る)」の手順 5)。
 
 ## LDAP ディレクトリだけを復元する
 

@@ -61,7 +61,14 @@ shift $((OPTIND - 1))
 [[ -z "${KEEP}" || "${KEEP}" =~ ^[1-9][0-9]*$ ]] || die "-k ${KEEP}: not a count"
 
 DEFAULT_DIR=/var/backups/koitohan
-OUT_DIR=$(cd "${1:-${DEFAULT_DIR}}" && pwd) || die "${1:-${DEFAULT_DIR}}: no such directory"
+GIVEN_DIR="${1:-${DEFAULT_DIR}}"
+# Not made here: a missing directory is often a disk that is not
+# mounted, and making it would put the backups on the SD card.
+[[ -d "${GIVEN_DIR}" ]] || die "${GIVEN_DIR}: no such directory
+If a disk is meant to be mounted there, mount it first. Otherwise make it
+once, for you alone (docs/backup.md):
+  sudo install -d -m 700 -o \"\$USER\" -g \"\$USER\" ${GIVEN_DIR}"
+OUT_DIR=$(cd "${GIVEN_DIR}" 2> /dev/null && pwd) || die "${GIVEN_DIR}: cannot enter the directory"
 
 cd "${ROOT_DIR}"
 

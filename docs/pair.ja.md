@@ -52,7 +52,7 @@
    make down && make up
    ```
 
-5. 台B で、スタックを起動します。台B の OpenLDAP は空で、台A から LDAP ディレクトリをすべて受け取ってから使えるようになります。それまでは、台B の FreeRADIUS は応答せず、台B には SSH でログインできません。終わったことはログでわかります。
+5. 台B で、スタックを起動します。台B の OpenLDAP は空で、台A から LDAP ディレクトリをすべて受け取ってから使えるようになります。それまでは、台B の FreeRADIUS は応答せず、台B には SSH でログインできません。台B の OpenSSH は、約 90 秒待ってあきらめ、Docker に起動し直されることを、受け取り終わるまで繰り返します。そのため、あとで `bin/check_services.sh` が OpenSSH に `restarted N times` を出しますが、異常ではありません。台A が台B の CA を持つまで(手順 3)、受け取りは始まりません。終わったことはログでわかります。
 
    ```sh
    make up
