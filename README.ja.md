@@ -43,7 +43,7 @@ FreeRADIUS 4.x は開発バージョンです。Koitohan は正式リリース�
 
 ## 必要なもの
 
-- Docker と Compose プラグイン
+- Docker と Compose プラグイン。Docker の[公式のリポジトリ](https://docs.docker.com/engine/install/debian/)の Docker Engine(`docker-ce`)を勧めます。2台の版を揃えやすく、Debian 13 の `containerd` 1.7 と違って、containerd に `LimitNOFILE=infinity` がありません。
 - GNU Make 4.3 以上
 - `openssl`
 - `ssh-keygen`。`make test` は OpenSSH 8.4 以降の `ssh` と、TFTP に対応した `curl` も使います。

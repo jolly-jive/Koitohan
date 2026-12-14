@@ -17,6 +17,7 @@ The whole NVMe is one physical volume of LVM, in one volume group, `koitohan`. E
 | Logical volume | Mounted on                    | Size |
 | -------------- | ----------------------------- | ---: |
 | `docker`       | `/var/lib/docker`             |  16G |
+| `containerd`   | `/var/lib/containerd`         |  16G |
 | `varlog`       | `/var/log`                    |   4G |
 | `ldap-data`    | `openldap/data`               |   2G |
 | `ldap-config`  | `openldap/config`             | 256M |
@@ -31,7 +32,8 @@ The whole NVMe is one physical volume of LVM, in one volume group, `koitohan`. E
 The paths without a leading `/` are in the repository (`/srv/koitohan`). The rest of the NVMe stays in the volume group, for the volumes that need more later (see [Growing a volume](#growing-a-volume)).
 
 - The settings (`.env`, `clients.conf`, `openssh/hostkeys/`, `openldap/peer/`) and what `make` makes (`CA/` and others) stay on the SD card. Take [backups](backup.md): a new SD card does not have them. The backups hold the settings but `openldap/peer/`, which you take again from the other host of a [pair](pair.md). `make` makes the rest again.
-- Of `/var`, only `/var/lib/docker` and `/var/log` go to the NVMe. The package database in `/var/lib/dpkg` belongs with the system on the SD card.
+- Of `/var`, only `/var/lib/docker`, `/var/lib/containerd` and `/var/log` go to the NVMe. The package database in `/var/lib/dpkg` belongs with the system on the SD card.
+- The images and the containers are in `/var/lib/docker` or in `/var/lib/containerd`, by the image store of Docker: overlay2 uses the former, and the image store of containerd, the default of a new install of Docker 29, the latter. Both get volumes, so that the layout does not depend on how Docker was installed; the one not in use stays nearly empty.
 - `configs/` and `incoming/` get logical volumes in place of the image files of [TFTP](tftp.md#limit-the-space-uploads-can-use-strongly-recommended). The size of each volume limits the uploads.
 - The backups go outside the repository. `rm -rf` of the repository, or `git clean -fdx`, does not stop at a mount point, and the backups must not go with it. Keep a copy off the host as well: the NVMe can fail too.
 
@@ -48,6 +50,7 @@ Run these in the directory of the repository, as the user who runs the stack. Th
    sudo pvcreate /dev/nvme0n1
    sudo vgcreate koitohan /dev/nvme0n1
    sudo lvcreate -L 16G  -n docker      koitohan
+   sudo lvcreate -L 16G  -n containerd  koitohan
    sudo lvcreate -L 4G   -n varlog      koitohan
    sudo lvcreate -L 2G   -n ldap-data   koitohan
    sudo lvcreate -L 256M -n ldap-config koitohan
@@ -58,7 +61,7 @@ Run these in the directory of the repository, as the user who runs the stack. Th
    sudo lvcreate -L 1G   -n incoming    koitohan
    sudo lvcreate -L 4G   -n firmware    koitohan
    sudo lvcreate -L 2G   -n backup      koitohan
-   for LV in docker varlog ldap-data ldap-config syslog radius tftplog configs incoming firmware backup; do
+   for LV in docker containerd varlog ldap-data ldap-config syslog radius tftplog configs incoming firmware backup; do
      sudo mkfs.ext4 -q -L "${LV}" "/dev/koitohan/${LV}"
    done
    ```
@@ -78,7 +81,7 @@ Run these in the directory of the repository, as the user who runs the stack. Th
 
    ```sh
    make down
-   sudo systemctl stop docker.socket docker.service
+   sudo systemctl stop docker.socket docker.service containerd.service
    ```
 
 4. Copy each directory into its volume. `rsync -a` keeps the owners and the modes, of the files and of the directory itself (`2770` of `firmware/` and `configs/`, for example), and the `.gitkeep` files that git tracks. `lost+found`, which `mkfs.ext4` makes, is removed: `make host_check` would count it as a file of the wrong owner. `configs/` is copied from the image file mounted there now.
@@ -99,6 +102,7 @@ Run these in the directory of the repository, as the user who runs the stack. Th
    copy_to configs     tftpd-hpa/tftpboot/configs
    copy_to firmware    tftpd-hpa/tftpboot/firmware
    copy_to docker      /var/lib/docker
+   copy_to containerd  /var/lib/containerd
    copy_to varlog      /var/log
    ```
 
@@ -113,7 +117,7 @@ Run these in the directory of the repository, as the user who runs the stack. Th
    sudo mkdir -p tftpd-hpa/tftpboot/incoming
    ```
 
-   `/var/lib/docker` may also start empty: skip its `copy_to`, and Docker builds and pulls the images again at the next `make up`. Copy `/var/log`: the packages made their directories in it when they were installed, and nothing makes them again.
+   `/var/lib/docker` and `/var/lib/containerd` may also start empty: skip their `copy_to`, and Docker builds and pulls the images again at the next `make up`. Copy `/var/log`: the packages made their directories in it when they were installed, and nothing makes them again.
 
 5. Mount the volumes at boot. First turn the line of `configs.img` in `/etc/fstab` into a comment. **Do not leave it**: with two lines for `configs/`, systemd mounts the first one, the image file, and drops the line of the volume with only a word in the journal. `make host_check` warns of it.
 
@@ -130,6 +134,7 @@ Run these in the directory of the repository, as the user who runs the stack. Th
    sudo tee -a /etc/fstab > /dev/null <<EOF
    # Koitohan on the NVMe (docs/storage.md)
    /dev/koitohan/docker      /var/lib/docker              ext4 noatime,nofail,x-systemd.device-timeout=10s 0 2
+   /dev/koitohan/containerd  /var/lib/containerd          ext4 noatime,nofail,x-systemd.device-timeout=10s 0 2
    /dev/koitohan/varlog      /var/log                     ext4 ${OPTS} 0 2
    /dev/koitohan/ldap-data   ${R}/openldap/data           ext4 ${OPTS} 0 2
    /dev/koitohan/ldap-config ${R}/openldap/config         ext4 ${OPTS} 0 2
@@ -143,21 +148,23 @@ Run these in the directory of the repository, as the user who runs the stack. Th
    EOF
    ```
 
-   `nofail` lets the host boot when the NVMe has failed, so that you can still log in over SSH and mend it. `/var/lib/docker` has no `noexec`: the containers run programs from there.
+   `nofail` lets the host boot when the NVMe has failed, so that you can still log in over SSH and mend it. `/var/lib/docker` and `/var/lib/containerd` have no `noexec`: the containers run programs from there.
 
-6. Make Docker wait for the mounts. Without this, Docker can start before the NVMe is mounted, and the containers then use the empty directories under the mount points: OpenLDAP makes a new, empty LDAP directory, and every login is rejected.
+6. Make Docker and containerd wait for the mounts. Without this, Docker can start before the NVMe is mounted, and the containers then use the empty directories under the mount points: OpenLDAP makes a new, empty LDAP directory, and every login is rejected.
 
    ```sh
    R=$PWD
    sudo mkdir -p /etc/systemd/system/docker.service.d
    sudo tee /etc/systemd/system/docker.service.d/koitohan-mounts.conf > /dev/null <<EOF
    [Unit]
-   RequiresMountsFor=/var/lib/docker ${R}/openldap/data ${R}/openldap/config ${R}/syslog-ng/log ${R}/freeradius/log ${R}/tftpd-hpa/log ${R}/tftpd-hpa/tftpboot/firmware ${R}/tftpd-hpa/tftpboot/incoming
+   RequiresMountsFor=/var/lib/docker /var/lib/containerd ${R}/openldap/data ${R}/openldap/config ${R}/syslog-ng/log ${R}/freeradius/log ${R}/tftpd-hpa/log ${R}/tftpd-hpa/tftpboot/firmware ${R}/tftpd-hpa/tftpboot/incoming
    EOF
+   sudo mkdir -p /etc/systemd/system/containerd.service.d
+   printf '[Unit]\nRequiresMountsFor=/var/lib/containerd\n' | sudo tee /etc/systemd/system/containerd.service.d/koitohan-mounts.conf > /dev/null
    sudo systemctl daemon-reload
    ```
 
-   When one of them is not mounted, Docker does not start. That is the point: a stack that does not start is noticed, a stack on empty directories is not.
+   containerd is a service of its own, and needs the setting too: it can start before the NVMe is mounted, and keep the images on the SD card. When one of them is not mounted, Docker does not start. That is the point: a stack that does not start is noticed, a stack on empty directories is not.
 
 7. Reboot. This mounts everything, `/var/log` too, and shows that the order at boot works.
 
@@ -169,7 +176,7 @@ Run these in the directory of the repository, as the user who runs the stack. Th
 
    ```sh
    findmnt -n -o TARGET,SOURCE | grep koitohan
-   make host_check      # "OK storage: the data is on nvme0n1" and "OK docker.service: waits for the mounts on 8 paths"
+   make host_check      # "OK storage: the data is on nvme0n1", "OK docker.service: waits for the mounts on 9 paths" and "OK containerd.service: waits for the mount on /var/lib/containerd"
    make up
    bin/check_services.sh
    ```
@@ -197,8 +204,8 @@ Then follow the steps above, with these differences:
   sudo mkdir -p openldap/data tftpd-hpa/tftpboot/configs
   ```
 
-  Skip `copy_to configs`: there is no image file to copy from. Give the volume of `configs/` its owner and mode as for `incoming/`, with `configs` in place of `incoming`. `/var/lib/docker` may start empty.
-- Step 8: `make host_check` still shows NG for what the quick start does: the owners of `freeradius/log` and `firmware/`, the configuration of logrotate, and the bind mounts (there is no `.env` yet). Look at the lines of `storage` and `docker.service`. Skip `make up` and `bin/check_services.sh`, and go on with `cp .env.sample .env` of the quick start.
+  Skip `copy_to configs`: there is no image file to copy from. Give the volume of `configs/` its owner and mode as for `incoming/`, with `configs` in place of `incoming`. `/var/lib/docker` and `/var/lib/containerd` may start empty.
+- Step 8: `make host_check` still shows NG for what the quick start does: the owners of `freeradius/log` and `firmware/`, the configuration of logrotate, and the bind mounts (there is no `.env` yet). Look at the lines of `storage`, `docker.service` and `containerd.service`. Skip `make up` and `bin/check_services.sh`, and go on with `cp .env.sample .env` of the quick start.
 
 ### After the move
 
@@ -235,10 +242,41 @@ sudo rmdir tftpd-hpa/tftpboot/incoming/lost+found
 sudo chown 1000:10001 tftpd-hpa/tftpboot/incoming
 sudo chmod 2770 tftpd-hpa/tftpboot/incoming
 make up
-make host_check      # "OK docker.service: waits for the mounts on 8 paths"
+make host_check      # "OK docker.service: waits for the mounts on 9 paths" (8 without the volume of /var/lib/containerd)
 ```
 
 Run the `sed` once: each run adds the path again. `make up` makes tftpd-hpa and OpenSSH again, with the new mount. If they were already made again with this version before the mount, `docker compose restart tftpd-hpa openssh` instead.
+
+### Adding `/var/lib/containerd` to a Koitohan already on the NVMe
+
+A Koitohan moved with an earlier version of this guide has no volume for `/var/lib/containerd`. With overlay2, the directory is nearly empty, but Docker moves the images there when it changes to the image store of containerd, so give it a volume all the same. Make it, copy the directory with the stack, Docker and containerd stopped, and add the volume to `/etc/fstab` and to the settings of step 6:
+
+```sh
+sudo lvcreate -L 16G -n containerd koitohan
+sudo mkfs.ext4 -q -L containerd /dev/koitohan/containerd
+make down
+sudo systemctl stop docker.socket docker.service containerd.service
+sudo mkdir -p /mnt/koitohan
+sudo mount /dev/koitohan/containerd /mnt/koitohan \
+  && sudo rmdir /mnt/koitohan/lost+found \
+  && sudo rsync -aHAX --numeric-ids /var/lib/containerd/ /mnt/koitohan/
+sudo umount /mnt/koitohan
+echo "/dev/koitohan/containerd  /var/lib/containerd          ext4 noatime,nofail,x-systemd.device-timeout=10s 0 2" | sudo tee -a /etc/fstab
+sudo sed -i '/^RequiresMountsFor=/s|$| /var/lib/containerd|' /etc/systemd/system/docker.service.d/koitohan-mounts.conf
+sudo mkdir -p /etc/systemd/system/containerd.service.d
+printf '[Unit]\nRequiresMountsFor=/var/lib/containerd\n' | sudo tee /etc/systemd/system/containerd.service.d/koitohan-mounts.conf > /dev/null
+sudo systemctl daemon-reload
+sudo reboot
+```
+
+Run the `sed` once only. After the reboot:
+
+```sh
+make host_check      # "OK docker.service: waits for the mounts on 9 paths" and "OK containerd.service: waits for the mount on /var/lib/containerd"
+make up
+```
+
+Then delete what is left under `/var/lib/containerd` on the SD card, as in [After the move](#after-the-move).
 
 ### Keep the journal
 
@@ -272,7 +310,7 @@ When the NVMe has failed, or a volume is not mounted, Docker does not start, and
 - A new NVMe:
   1. Make the volumes (step 1 of the move).
   2. Mount them (`sudo mount -a`; the lines of step 5 and the setting of step 6 are still there).
-  3. Copy `/var/log` from the SD card underneath (see [After the move](#after-the-move); `/var/lib/docker` can start empty).
+  3. Copy `/var/log` from the SD card underneath (see [After the move](#after-the-move); `/var/lib/docker` and `/var/lib/containerd` can start empty).
   4. Give the directories of the repository what the copy of step 4 would have kept. OpenLDAP gives its directories their owner when it starts.
 
      ```sh

@@ -17,6 +17,7 @@ NVMe の全体を LVM の1つの物理ボリュームにし、ボリュームグ
 | 論理ボリューム | マウントポイント              | 大きさ |
 | -------------- | ----------------------------- | -----: |
 | `docker`       | `/var/lib/docker`             |    16G |
+| `containerd`   | `/var/lib/containerd`         |    16G |
 | `varlog`       | `/var/log`                    |     4G |
 | `ldap-data`    | `openldap/data`               |     2G |
 | `ldap-config`  | `openldap/config`             |   256M |
@@ -31,7 +32,8 @@ NVMe の全体を LVM の1つの物理ボリュームにし、ボリュームグ
 `/` で始まらないパスは、リポジトリ(`/srv/koitohan`)の中です。NVMe の残りはボリュームグループに余らせておき、足りなくなった論理ボリュームをあとで広げます(「[論理ボリュームを広げる](#論理ボリュームを広げる)」)。
 
 - 設定(`.env`、`clients.conf`、`openssh/hostkeys/`、`openldap/peer/`)と、`make` が作るもの(`CA/` など)は SD カードに残します。新しい SD カードにはないので、[バックアップ](backup.ja.md)を取ってください。バックアップに入るのは設定で、`openldap/peer/` は入りません。[冗長構成](pair.ja.md)では、もう片方の台から取り直します。`make` が作るものは、`make` で作り直します。
-- `/var` のうち NVMe に置くのは、`/var/lib/docker` と `/var/log` だけです。`/var/lib/dpkg` のパッケージのデータベースは、SD カードのシステムと対になっています。
+- `/var` のうち NVMe に置くのは、`/var/lib/docker`、`/var/lib/containerd`、`/var/log` だけです。`/var/lib/dpkg` のパッケージのデータベースは、SD カードのシステムと対になっています。
+- イメージとコンテナは、Docker のイメージストアによって、`/var/lib/docker` か `/var/lib/containerd` に置かれます。overlay2 なら前者、containerd のイメージストア(Docker 29 を新しく入れたときの既定)なら後者です。Docker の入れ方によらず同じレイアウトになるよう、両方を論理ボリュームにします。使われないほうは、ほとんど空のままです。
 - `configs/` と `incoming/` には、[TFTP](tftp.ja.md#アップロード先の容量を制限する強く推奨) のイメージファイルの代わりに、論理ボリュームをマウントします。アップロードの総量は、それぞれの論理ボリュームの大きさで制限されます。
 - バックアップはリポジトリの外に置きます。リポジトリの `rm -rf` や `git clean -fdx` は、マウントポイントで止まらないので、バックアップを巻き込まないためです。NVMe も壊れることがあるので、ホストの外にも写しを置いてください。
 
@@ -48,6 +50,7 @@ NVMe の全体を LVM の1つの物理ボリュームにし、ボリュームグ
    sudo pvcreate /dev/nvme0n1
    sudo vgcreate koitohan /dev/nvme0n1
    sudo lvcreate -L 16G  -n docker      koitohan
+   sudo lvcreate -L 16G  -n containerd  koitohan
    sudo lvcreate -L 4G   -n varlog      koitohan
    sudo lvcreate -L 2G   -n ldap-data   koitohan
    sudo lvcreate -L 256M -n ldap-config koitohan
@@ -58,7 +61,7 @@ NVMe の全体を LVM の1つの物理ボリュームにし、ボリュームグ
    sudo lvcreate -L 1G   -n incoming    koitohan
    sudo lvcreate -L 4G   -n firmware    koitohan
    sudo lvcreate -L 2G   -n backup      koitohan
-   for LV in docker varlog ldap-data ldap-config syslog radius tftplog configs incoming firmware backup; do
+   for LV in docker containerd varlog ldap-data ldap-config syslog radius tftplog configs incoming firmware backup; do
      sudo mkfs.ext4 -q -L "${LV}" "/dev/koitohan/${LV}"
    done
    ```
@@ -78,7 +81,7 @@ NVMe の全体を LVM の1つの物理ボリュームにし、ボリュームグ
 
    ```sh
    make down
-   sudo systemctl stop docker.socket docker.service
+   sudo systemctl stop docker.socket docker.service containerd.service
    ```
 
 4. 各ディレクトリを、対応する論理ボリュームに写します。`rsync -a` は、ファイルとディレクトリ自身の所有者とパーミッション(たとえば `firmware/` と `configs/` の `2770`)を保ち、git が追跡している `.gitkeep` も写します。`mkfs.ext4` が作る `lost+found` は消します。残すと、`make host_check` が所有者の違うファイルとして数えるためです。`configs/` は、いまマウントされているイメージファイルの中身を写します。
@@ -99,6 +102,7 @@ NVMe の全体を LVM の1つの物理ボリュームにし、ボリュームグ
    copy_to configs     tftpd-hpa/tftpboot/configs
    copy_to firmware    tftpd-hpa/tftpboot/firmware
    copy_to docker      /var/lib/docker
+   copy_to containerd  /var/lib/containerd
    copy_to varlog      /var/log
    ```
 
@@ -113,7 +117,7 @@ NVMe の全体を LVM の1つの物理ボリュームにし、ボリュームグ
    sudo mkdir -p tftpd-hpa/tftpboot/incoming
    ```
 
-   `/var/lib/docker` は、写さずに空から始めても構いません(`copy_to` を飛ばします)。その場合は、次の `make up` で Docker がイメージをビルドし直し、取得し直します。`/var/log` は写してください。パッケージがインストールのときに中にディレクトリを作っていて、それを作り直すものはありません。
+   `/var/lib/docker` と `/var/lib/containerd` は、写さずに空から始めても構いません(`copy_to` を飛ばします)。その場合は、次の `make up` で Docker がイメージをビルドし直し、取得し直します。`/var/log` は写してください。パッケージがインストールのときに中にディレクトリを作っていて、それを作り直すものはありません。
 
 5. 起動のときに論理ボリュームをマウントするようにします。まず、`/etc/fstab` の `configs.img` の行をコメントにします。**残さないでください。** `configs/` の行が2つあると、systemd は1つ目のイメージファイルをマウントし、論理ボリュームの行はジャーナルに一言残すだけで捨てます。`make host_check` が警告します。
 
@@ -130,6 +134,7 @@ NVMe の全体を LVM の1つの物理ボリュームにし、ボリュームグ
    sudo tee -a /etc/fstab > /dev/null <<EOF
    # Koitohan on the NVMe (docs/storage.md)
    /dev/koitohan/docker      /var/lib/docker              ext4 noatime,nofail,x-systemd.device-timeout=10s 0 2
+   /dev/koitohan/containerd  /var/lib/containerd          ext4 noatime,nofail,x-systemd.device-timeout=10s 0 2
    /dev/koitohan/varlog      /var/log                     ext4 ${OPTS} 0 2
    /dev/koitohan/ldap-data   ${R}/openldap/data           ext4 ${OPTS} 0 2
    /dev/koitohan/ldap-config ${R}/openldap/config         ext4 ${OPTS} 0 2
@@ -143,21 +148,23 @@ NVMe の全体を LVM の1つの物理ボリュームにし、ボリュームグ
    EOF
    ```
 
-   `nofail` があるので、NVMe が壊れても OS は起動し、SSH でログインして直せます。`/var/lib/docker` には `noexec` を付けません。コンテナはそこからプログラムを実行します。
+   `nofail` があるので、NVMe が壊れても OS は起動し、SSH でログインして直せます。`/var/lib/docker` と `/var/lib/containerd` には `noexec` を付けません。コンテナはそこからプログラムを実行します。
 
-6. Docker が、マウントを待ってから起動するようにします。これがないと、NVMe のマウントより先に Docker が起動することがあり、コンテナはマウントポイントの下の空のディレクトリを使い始めます。OpenLDAP は空の LDAP ディレクトリを新しく作り、すべてのログインが拒否されます。
+6. Docker と containerd が、マウントを待ってから起動するようにします。これがないと、NVMe のマウントより先に Docker が起動することがあり、コンテナはマウントポイントの下の空のディレクトリを使い始めます。OpenLDAP は空の LDAP ディレクトリを新しく作り、すべてのログインが拒否されます。
 
    ```sh
    R=$PWD
    sudo mkdir -p /etc/systemd/system/docker.service.d
    sudo tee /etc/systemd/system/docker.service.d/koitohan-mounts.conf > /dev/null <<EOF
    [Unit]
-   RequiresMountsFor=/var/lib/docker ${R}/openldap/data ${R}/openldap/config ${R}/syslog-ng/log ${R}/freeradius/log ${R}/tftpd-hpa/log ${R}/tftpd-hpa/tftpboot/firmware ${R}/tftpd-hpa/tftpboot/incoming
+   RequiresMountsFor=/var/lib/docker /var/lib/containerd ${R}/openldap/data ${R}/openldap/config ${R}/syslog-ng/log ${R}/freeradius/log ${R}/tftpd-hpa/log ${R}/tftpd-hpa/tftpboot/firmware ${R}/tftpd-hpa/tftpboot/incoming
    EOF
+   sudo mkdir -p /etc/systemd/system/containerd.service.d
+   printf '[Unit]\nRequiresMountsFor=/var/lib/containerd\n' | sudo tee /etc/systemd/system/containerd.service.d/koitohan-mounts.conf > /dev/null
    sudo systemctl daemon-reload
    ```
 
-   どれかがマウントされていなければ、Docker は起動しません。それが狙いです。起動しないスタックには気づけますが、空のディレクトリの上で動くスタックには気づけません。
+   containerd は別のサービスなので、同じ設定が要ります。ないと、NVMe のマウントより先に起動して、イメージを SD カードに置くことがあります。どれかがマウントされていなければ、Docker は起動しません。それが狙いです。起動しないスタックには気づけますが、空のディレクトリの上で動くスタックには気づけません。
 
 7. 再起動します。`/var/log` も含めてすべてがマウントされ、起動のときの順序が働くことも確かめられます。
 
@@ -169,7 +176,7 @@ NVMe の全体を LVM の1つの物理ボリュームにし、ボリュームグ
 
    ```sh
    findmnt -n -o TARGET,SOURCE | grep koitohan
-   make host_check      # "OK storage: the data is on nvme0n1" と "OK docker.service: waits for the mounts on 8 paths"
+   make host_check      # "OK storage: the data is on nvme0n1"、"OK docker.service: waits for the mounts on 9 paths"、"OK containerd.service: waits for the mount on /var/lib/containerd"
    make up
    bin/check_services.sh
    ```
@@ -197,8 +204,8 @@ cd /srv/koitohan
   sudo mkdir -p openldap/data tftpd-hpa/tftpboot/configs
   ```
 
-  `copy_to configs` は飛ばします。写すイメージファイルがありません。`configs/` の論理ボリュームには、`incoming/` と同じく所有者とパーミッションを与えます(`incoming` を `configs` に読み替えます)。`/var/lib/docker` は空から始めて構いません。
-- 手順 8: `make host_check` は、クイックスタートで行うものに、まだ NG を出します(`freeradius/log` と `firmware/` の所有者、logrotate の設定、まだ `.env` がないための bind mounts)。`storage` と `docker.service` の行を見てください。`make up` と `bin/check_services.sh` は飛ばし、クイックスタートの `cp .env.sample .env` に進みます。
+  `copy_to configs` は飛ばします。写すイメージファイルがありません。`configs/` の論理ボリュームには、`incoming/` と同じく所有者とパーミッションを与えます(`incoming` を `configs` に読み替えます)。`/var/lib/docker` と `/var/lib/containerd` は空から始めて構いません。
+- 手順 8: `make host_check` は、クイックスタートで行うものに、まだ NG を出します(`freeradius/log` と `firmware/` の所有者、logrotate の設定、まだ `.env` がないための bind mounts)。`storage`、`docker.service`、`containerd.service` の行を見てください。`make up` と `bin/check_services.sh` は飛ばし、クイックスタートの `cp .env.sample .env` に進みます。
 
 ### 移したあと
 
@@ -235,10 +242,41 @@ sudo rmdir tftpd-hpa/tftpboot/incoming/lost+found
 sudo chown 1000:10001 tftpd-hpa/tftpboot/incoming
 sudo chmod 2770 tftpd-hpa/tftpboot/incoming
 make up
-make host_check      # "OK docker.service: waits for the mounts on 8 paths"
+make host_check      # "OK docker.service: waits for the mounts on 9 paths"(/var/lib/containerd の論理ボリュームがなければ 8)
 ```
 
 `sed` は1回だけ実行します。実行するたびにパスが足されます。`make up` が、新しいマウントで tftpd-hpa と OpenSSH を作り直します。マウントの前に、この版ですでに作り直していた場合は、代わりに `docker compose restart tftpd-hpa openssh` を実行します。
+
+### NVMe に移したあとで `/var/lib/containerd` を足す
+
+以前の版のこのガイドで移した Koitohan には、`/var/lib/containerd` の論理ボリュームがありません。overlay2 ならこのディレクトリはほとんど空ですが、Docker が containerd のイメージストアに切り替わると、イメージがここに移ります。そのため、同じく論理ボリュームにします。作って、スタック、Docker、containerd を止めて写し、`/etc/fstab` と手順 6 の設定に足します。
+
+```sh
+sudo lvcreate -L 16G -n containerd koitohan
+sudo mkfs.ext4 -q -L containerd /dev/koitohan/containerd
+make down
+sudo systemctl stop docker.socket docker.service containerd.service
+sudo mkdir -p /mnt/koitohan
+sudo mount /dev/koitohan/containerd /mnt/koitohan \
+  && sudo rmdir /mnt/koitohan/lost+found \
+  && sudo rsync -aHAX --numeric-ids /var/lib/containerd/ /mnt/koitohan/
+sudo umount /mnt/koitohan
+echo "/dev/koitohan/containerd  /var/lib/containerd          ext4 noatime,nofail,x-systemd.device-timeout=10s 0 2" | sudo tee -a /etc/fstab
+sudo sed -i '/^RequiresMountsFor=/s|$| /var/lib/containerd|' /etc/systemd/system/docker.service.d/koitohan-mounts.conf
+sudo mkdir -p /etc/systemd/system/containerd.service.d
+printf '[Unit]\nRequiresMountsFor=/var/lib/containerd\n' | sudo tee /etc/systemd/system/containerd.service.d/koitohan-mounts.conf > /dev/null
+sudo systemctl daemon-reload
+sudo reboot
+```
+
+`sed` は1回だけ実行します。再起動したら、次を実行します。
+
+```sh
+make host_check      # "OK docker.service: waits for the mounts on 9 paths" と "OK containerd.service: waits for the mount on /var/lib/containerd"
+make up
+```
+
+そのあと、SD カードの上の `/var/lib/containerd` の下に残ったものを、「[移したあと](#移したあと)」と同じ要領で消します。
 
 ### ジャーナルを残す
 
@@ -272,7 +310,7 @@ NVMe が壊れたときや、論理ボリュームがマウントされていな
 - 新しい NVMe: 次の順に進めます。
   1. 論理ボリュームを作ります(移す手順の手順 1)。
   2. マウントします(`sudo mount -a`。手順 5 の行と手順 6 の設定は残っています)。
-  3. `/var/log` は、SD カードの下のものを写します(「[移したあと](#移したあと)」。`/var/lib/docker` は空から始められます)。
+  3. `/var/log` は、SD カードの下のものを写します(「[移したあと](#移したあと)」。`/var/lib/docker` と `/var/lib/containerd` は空から始められます)。
   4. 手順 4 の写しなら保たれたはずのものを、リポジトリのディレクトリに与えます。OpenLDAP のディレクトリの所有者は、OpenLDAP が起動のときに整えます。
 
      ```sh
