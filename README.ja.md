@@ -69,6 +69,8 @@ make host_check        # ここまでの手作業を確かめる
 make up
 ```
 
+NVMe や USB の SSD のある Raspberry Pi では、`git clone` のあと、`cp .env.sample .env` の前に、データをそちらに置いてください(「[新しいホストで](docs/storage.ja.md#新しいホストで)」を参照)。
+
 設定するパスワードはありません。FreeRADIUS と OpenSSH はクライアント証明書で OpenLDAP に bind し(「[FreeRADIUS と OpenSSH の身元](docs/configuration.ja.md#freeradius-と-openssh-の身元)」を参照)、OpenLDAP の管理者はそのコンテナの中から、パスワードなしで作業します(「[OpenLDAP の管理者](docs/configuration.ja.md#openldap-の管理者)」を参照)。
 
 `make` は `clients.conf.sample` から `freeradius/config/clients.conf` を作ります。`make up` の前に、サンプルのクライアントを自分の機器に書き換えてください。

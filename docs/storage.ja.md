@@ -37,7 +37,7 @@ NVMe の全体を LVM の1つの物理ボリュームにし、ボリュームグ
 
 ## 稼働中の Koitohan を NVMe に移す
 
-リポジトリのディレクトリで、スタックを動かすユーザーとして実行します。手順 3 から手順 8 までスタックが止まり、そのあいだ、機器にはローカルのアカウントでしかログインできません。新しいホストでも、クローンしたばかりのディレクトリに対して、同じ手順で行えます(手順 3 の `make down` は飛ばします)。
+リポジトリのディレクトリで、スタックを動かすユーザーとして実行します。手順 3 から手順 8 までスタックが止まり、そのあいだ、機器にはローカルのアカウントでしかログインできません。新しいホストでは、先に「[新しいホストで](#新しいホストで)」を読んでください。
 
 1. LVM を入れ、論理ボリュームを作ります。**NVMe の中身はすべて消えます。** 先に `lsblk` で、`/dev/nvme0n1` が NVMe であることを確かめてください(USB のディスクなら `/dev/sda`)。
 
@@ -175,6 +175,30 @@ NVMe の全体を LVM の1つの物理ボリュームにし、ボリュームグ
    ```
 
    機器から RADIUS でログインできること、機器のログが `syslog-ng/log/Hosts/` に届くことも確かめてください。
+
+### 新しいホストで
+
+新しいホストでは、Koitohan をクローンした直後、[クイックスタート](../README.ja.md#クイックスタート)の `cp .env.sample .env` より前に、データを NVMe に置きます。そうすると、クイックスタートの `chown` と `chmod` が論理ボリュームに効きます。論理ボリュームはリポジトリのパスにマウントするので、クローンは使い続ける場所に置いてください。このガイドと同じ `/srv/koitohan` に置くなら、次のようにします。
+
+```sh
+sudo mkdir /srv/koitohan
+sudo chown "$USER": /srv/koitohan
+git clone https://github.com/jolly-jive/Koitohan.git /srv/koitohan
+cd /srv/koitohan
+```
+
+そのうえで、上の手順を進めます。違いは次のとおりです。
+
+- 手順 2: バックアップの論理ボリュームの準備だけを行い、`bin/backup.sh` は飛ばします。まだバックアップするものがありません。
+- 手順 3: 飛ばします。スタックは動いていません。
+- 手順 4: クローンしたばかりのディレクトリには、`openldap/data` と `tftpd-hpa/tftpboot/configs` がありません(git が追跡していません)。`copy_to` の前に、root の所有で作ります。
+
+  ```sh
+  sudo mkdir -p openldap/data tftpd-hpa/tftpboot/configs
+  ```
+
+  `copy_to configs` は飛ばします。写すイメージファイルがありません。`configs/` の論理ボリュームには、`incoming/` と同じく所有者とパーミッションを与えます(`incoming` を `configs` に読み替えます)。`/var/lib/docker` は空から始めて構いません。
+- 手順 8: `make host_check` は、クイックスタートで行うものに、まだ NG を出します(`freeradius/log` と `firmware/` の所有者、logrotate の設定、まだ `.env` がないための bind mounts)。`storage` と `docker.service` の行を見てください。`make up` と `bin/check_services.sh` は飛ばし、クイックスタートの `cp .env.sample .env` に進みます。
 
 ### 移したあと
 

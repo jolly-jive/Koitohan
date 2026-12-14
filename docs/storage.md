@@ -37,7 +37,7 @@ The paths without a leading `/` are in the repository (`/srv/koitohan`). The res
 
 ## Moving a running Koitohan to the NVMe
 
-Run these in the directory of the repository, as the user who runs the stack. The stack is down from step 3 to step 8, and the devices can log in with their local accounts only. On a new host, the same steps work on the directories of the fresh clone; skip `make down` in step 3.
+Run these in the directory of the repository, as the user who runs the stack. The stack is down from step 3 to step 8, and the devices can log in with their local accounts only. On a new host, see [On a new host](#on-a-new-host) first.
 
 1. Install LVM, and make the volumes. **This deletes everything on the NVMe.** Check that `/dev/nvme0n1` is the NVMe with `lsblk` first (on a USB disk, `/dev/sda`).
 
@@ -175,6 +175,30 @@ Run these in the directory of the repository, as the user who runs the stack. Th
    ```
 
    Check that a device can log in over RADIUS, and that its logs arrive in `syslog-ng/log/Hosts/`.
+
+### On a new host
+
+On a new host, put the data on the NVMe right after you clone Koitohan, before `cp .env.sample .env` of the [quick start](../README.md#quick-start). The `chown` and `chmod` of the quick start then work on the volumes. The volumes are mounted at the paths of the repository, so clone it where it will stay. To clone it at `/srv/koitohan`, as this guide does:
+
+```sh
+sudo mkdir /srv/koitohan
+sudo chown "$USER": /srv/koitohan
+git clone https://github.com/jolly-jive/Koitohan.git /srv/koitohan
+cd /srv/koitohan
+```
+
+Then follow the steps above, with these differences:
+
+- Step 2: make the backup volume ready, and skip `bin/backup.sh`. There is nothing to back up yet.
+- Step 3: skip it. No stack runs.
+- Step 4: a fresh clone has no `openldap/data` and no `tftpd-hpa/tftpboot/configs`, since git does not track them. Make them, owned by root, before the `copy_to` lines:
+
+  ```sh
+  sudo mkdir -p openldap/data tftpd-hpa/tftpboot/configs
+  ```
+
+  Skip `copy_to configs`: there is no image file to copy from. Give the volume of `configs/` its owner and mode as for `incoming/`, with `configs` in place of `incoming`. `/var/lib/docker` may start empty.
+- Step 8: `make host_check` still shows NG for what the quick start does: the owners of `freeradius/log` and `firmware/`, the configuration of logrotate, and the bind mounts (there is no `.env` yet). Look at the lines of `storage` and `docker.service`. Skip `make up` and `bin/check_services.sh`, and go on with `cp .env.sample .env` of the quick start.
 
 ### After the move
 
