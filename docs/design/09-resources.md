@@ -14,6 +14,8 @@
 
 この節の「NVMe」は、USB でつなぐ SSD に置き換えてもよい（2026-12-09 に決定）。レイアウトも手順も同じで、デバイスの名前（`/dev/sda`）だけが違う。`bin/check_host.sh` の確認も、どちらもデータのディスクと数える。
 
+`/var/lib/containerd` も NVMe に置く（2026-12-14 に決定）。Docker 29 は、新しく入れたときの既定が containerd のイメージストアになり、イメージとコンテナの書き込みの層を `/var/lib/docker` ではなく `/var/lib/containerd` に置く。2台目の Raspberry Pi（docker-ce 29 を新しく入れた）で、イメージが SD カードの上に 1.1G 置かれていたことで気づいた。1台目は Debian の docker.io から入れ替えたので、以前の overlay2（`/var/lib/docker`）のままだった。どちらの方式かは Docker の入れ方と経緯で決まるので、どちらの場合も両方を LV にする（下の「`/var` の範囲」）。
+
 **目的**
 
 - SD カードへの書き込みを減らす。SD カードは書き込みで劣化し、ログと LDAP ディレクトリは毎日書き込まれる。
@@ -33,7 +35,7 @@ LVM を必須とするのは、配布用のイメージの中だけである。
 | 置き場所  | 中身                                                                                                                                           |
 | --------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
 | SD カード | OS、Docker、リポジトリ（`/srv/koitohan`）。設定（`.env`、`clients.conf`、`openssh/hostkeys/`、`openldap/peer/`）と、`make` が作るもの（`CA/` など） |
-| NVMe      | LDAP ディレクトリ、ログ、TFTP のディレクトリ、バックアップ、書き込みの多いシステムのディレクトリ（`/var/lib/docker`、`/var/log`）                    |
+| NVMe      | LDAP ディレクトリ、ログ、TFTP のディレクトリ、バックアップ、書き込みの多いシステムのディレクトリ（`/var/lib/docker`、`/var/lib/containerd`、`/var/log`） |
 
 設定は SD カードに残す。いまの構成から変える範囲が小さく、`.env` を NVMe から読ませる仕組みも要らない。その代わり、SD カードを焼き直すと設定は消えるので、バックアップから戻す（8 節の「SD カードや NVMe を替えたとき」）。
 
@@ -58,6 +60,7 @@ NVMe の全体を1つの PV とし、VG を1つ作る（名前は `koitohan`）�
 | LV            | マウントポイント                   | 大きさ |
 | ------------- | ---------------------------------- | -----: |
 | `docker`      | `/var/lib/docker`                  |    16G |
+| `containerd`  | `/var/lib/containerd`              |    16G |
 | `varlog`      | `/var/log`                         |     4G |
 | `ldap-data`   | `openldap/data`                    |     2G |
 | `ldap-config` | `openldap/config`                  |   256M |
@@ -68,7 +71,7 @@ NVMe の全体を1つの PV とし、VG を1つ作る（名前は `koitohan`）�
 | `incoming`    | `tftpd-hpa/tftpboot/incoming`      |     1G |
 | `firmware`    | `tftpd-hpa/tftpboot/firmware`      |     4G |
 | `backup`      | `/var/backups/koitohan`            |     2G |
-| （余り）      |                                    | 約177G |
+| （余り）      |                                    | 約161G |
 
 リポジトリの中のパスは、`/srv/koitohan/` からの相対で書いた。大きさは叩き台である。2026-11 の時点の量は、syslog が約3か月・8台で 208K、FreeRADIUS のログが 12M、LDAP ディレクトリが 460K で、どの LV にも十分な余裕がある。
 
@@ -85,10 +88,13 @@ NVMe の全体を1つの PV とし、VG を1つ作る（名前は `koitohan`）�
 
 **`/var` の範囲**
 
-`/var` の全体ではなく、書き込みの多い `/var/lib/docker`（イメージとコンテナ）と `/var/log`（journald。このホストではコンテナの標準出力のログも journald に入る。6.4 節）だけを NVMe に置く。
+`/var` の全体ではなく、書き込みの多い `/var/lib/docker` と `/var/lib/containerd`（イメージとコンテナ）と `/var/log`（journald。このホストではコンテナの標準出力のログも journald に入る。6.4 節）だけを NVMe に置く。
+
+- イメージとコンテナの書き込みの層は、Docker のイメージストアによって置き場が違う。overlay2 なら `/var/lib/docker`、containerd のイメージストア（Docker 29 を新しく入れたときの既定）なら `/var/lib/containerd` である。どちらかに決めて手順を分けると、こいとはん管理者が自分の Docker の方式を調べる手間が増え、方式が変わったとき（Docker を入れ直したときなど）に黙って SD カードに戻る。両方を LV にすれば、使われないほうは空のまま（1台目の `/var/lib/containerd` は 4K）で、無駄は VG の割り当てだけである。containerd のイメージストアでも、`/var/lib/docker` にはボリュームとコンテナの設定が残る。
+- Docker の方式は固定しない（`daemon.json` で containerd のイメージストアを切って overlay2 に戻す案は採らなかった。Docker が既定をやめた方式に固定することになる）。Docker は公式のリポジトリの docker-ce を勧めるが、必須にはしない。必須にしても、入れ替えた台は overlay2 のままで、方式は揃わない。
 
 - `/var/lib/dpkg` と `/var/lib/apt` には、パッケージのデータベースがある。SD カードの `/usr` などと対になっていて、新しいイメージを焼いた SD カードに以前の `/var` を組み合わせると、食い違って `apt` が壊れる。
-- `/var/lib/docker` は、空から始めても Docker が作り直す。`/var/log` は、journald のファイルは作り直されるが、パッケージがインストールのときに作ったディレクトリ（`apt/` など）は作り直されないので、移すときは写す（2026-11-29 に改めた。以前は、どちらも空から始められるとしていた）。どちらも、焼き直したあとに以前の中身と組み合わせても困らない。
+- `/var/lib/docker` と `/var/lib/containerd` は、空から始めても Docker が作り直す。`/var/log` は、journald のファイルは作り直されるが、パッケージがインストールのときに作ったディレクトリ（`apt/` など）は作り直されないので、移すときは写す（2026-11-29 に改めた。以前は、どちらも空から始められるとしていた）。どちらも、焼き直したあとに以前の中身と組み合わせても困らない。
 - Raspberry Pi OS の journald は既定で `Storage=volatile`（ジャーナルをメモリに置く。SD カードを守るため）なので、`/var/log` を NVMe に置いたら `Storage=persistent` に切り替える（6.4 節）。
 
 **マウントされないまま起動したとき**
@@ -101,6 +107,7 @@ NVMe の全体を1つの PV とし、VG を1つ作る（名前は `koitohan`）�
 これを避けるため、次の2つを組み合わせる。
 
 - `docker.service` に、LV のマウントポイントを並べた `RequiresMountsFor=` を足す（`/etc/systemd/system/docker.service.d/` の追加の設定）。マウントされていなければ、Docker は起動しない。少なくとも、下の `bin/check_host.sh` の 2 の確認の対象を並べる。NVMe や LVM に限らず、これらのパスに何かをマウントする環境なら、同じ設定が要る。
+- `containerd.service` にも、`/var/lib/containerd` の `RequiresMountsFor=` を足す（`/etc/systemd/system/containerd.service.d/`）。containerd は Docker とは別のユニットで、`nofail` のマウントは `local-fs.target` より前に並ばないので、マウントより先に起動しうる。`docker.service` の `RequiresMountsFor=` にも `/var/lib/containerd` を入れる（containerd が起動しないとき、Docker も起動しないようにする）。
 - `/etc/fstab` の LV の行には `nofail` を付ける。NVMe が壊れたときでも OS は起動し、SSH でログインして直せる。
 
 LV をマウントする前の下のディレクトリを書き込めなくする守り（`configs/` を root の所有にしているのと同じもの）は、これだけでは足りない。コンテナの中の root が chown できるためである。何が効くかは確かめていない。
@@ -131,6 +138,7 @@ if 確認の対象のパスのどれかが、マウントポイントになっ�
     NG: 入っていないパスを挙げる
   end
 end                                  // どれもマウントポイントでなければ何も出さない
+// containerd.service と /var/lib/containerd も同じ形で確かめる
 ```
 
 - 1 の、リポジトリが SD カードの上にあるかは、`findmnt -T` で見たデバイスが `mmcblk*` かどうかで判定する。データが SD カードの上にあるだけなら、壊れてはいないので WARN にとどめる。
@@ -140,7 +148,7 @@ end                                  // どれもマウントポイントでな�
 - 2 の確認の対象は、マウントが外れたまま Docker が起動すると困るパスに限る。上の表のうち、次のパスである。
   - `openldap/data`、`openldap/config`: 空の LDAP ディレクトリが作られる。
   - `syslog-ng/log`、`freeradius/log`、`tftpd-hpa/log`、`tftpd-hpa/tftpboot/firmware`、`tftpd-hpa/tftpboot/incoming`: 書き込みが SD カードに落ちて、マウントし直すと見えなくなる。`freeradius/log` は所有者が root になり、ログインがすべて拒否される。
-  - `/var/lib/docker`: イメージとコンテナがない状態で Docker が起動する。
+  - `/var/lib/docker`、`/var/lib/containerd`: イメージとコンテナがない状態で Docker が起動し、ビルドしたイメージが SD カードに書かれる。`/var/lib/containerd` は、`containerd.service` についても同じ確認をする。
 - 次のパスは 2 の対象にしない。9.1 節のレイアウトでは、これらを `RequiresMountsFor=` に並べても構わない。
   - `tftpd-hpa/tftpboot/configs`: 下のディレクトリが root の所有なので、アップロードが失敗する側に倒れる。いまの `configs.img` の環境でもマウントポイントだが、NG にはしない。
   - `/var/log`: journald のもので、Docker の起動の順序とは関係がない。サーバでは別のパーティションにすることも多く、NG にすると誤った警告になる。
@@ -158,7 +166,7 @@ end                                  // どれもマウントポイントでな�
 
 - スタックと Docker を止めてから写す。データを写すあいだに書き込まれないようにする。
 - 各ディレクトリの中身を、所有者とパーミッションを保ったまま、対応する LV に写す。`configs/` は `configs.img` の中身を写し、`/etc/fstab` の `configs.img` の行を LV の行に置き換える。
-- `/var/lib/docker` は、写すか空から始めるかを選べる。`/var/log` は写す（上の「`/var` の範囲」）。
+- `/var/lib/docker` と `/var/lib/containerd` は、写すか空から始めるかを選べる。`/var/log` は写す（上の「`/var` の範囲」）。
 - 写したあとで `make host_check` と `bin/check_services.sh` で確かめる。
 
 **採らなかった案**

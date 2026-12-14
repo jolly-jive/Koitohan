@@ -51,7 +51,7 @@ DATA_DISK_PATTERN='^(nvme|sd)'
 # The layout of section 9.1 of the basic design: what goes to the disk
 # for the data, relative to the repository or absolute
 STORAGE_PATHS=(
-  /var/lib/docker /var/log
+  /var/lib/docker /var/lib/containerd /var/log
   openldap/data openldap/config
   syslog-ng/log freeradius/log tftpd-hpa/log
   "${CONFIGS_DIR}" "${INCOMING_DIR}" "${FIRMWARE_DIR}"
@@ -60,13 +60,18 @@ STORAGE_PATHS=(
 # Where a lost mount lets the stack start on the directory under it:
 # OpenLDAP seeds an empty LDAP directory, and the writes go to the
 # disk below. Neither configs/ (owned by root under the mount, so the
-# uploads fail), nor /var/log, nor the backups.
+# uploads fail), nor /var/log, nor the backups. The images and the
+# containers are in /var/lib/docker with overlay2, and in
+# /var/lib/containerd with the image store of containerd, the default of
+# a new install of Docker 29.
 MOUNT_ORDER_PATHS=(
   openldap/data openldap/config
   syslog-ng/log freeradius/log tftpd-hpa/log
   "${FIRMWARE_DIR}" "${INCOMING_DIR}"
-  /var/lib/docker
+  /var/lib/docker /var/lib/containerd
 )
+# containerd is a unit of its own, which has to wait for its directory
+CONTAINERD_PATHS=(/var/lib/containerd)
 STORAGE_DOC='docs/storage.md'
 
 FAILED=0
@@ -351,42 +356,49 @@ if [[ -n "${DUPLICATE_TARGETS}" ]]; then
   done <<< "${DUPLICATE_TARGETS}"
 fi
 
-### the mounts and docker.service
-# Whatever the disks: when one of these paths is a mount point, Docker
+### the mounts, docker.service and containerd.service
+# Whatever the disks: when one of these paths is a mount point, the unit
 # has to wait for it. Without RequiresMountsFor=, the containers can
 # start on the directory under it when the host boots, and OpenLDAP
-# seeds an empty LDAP directory there. Nothing is printed when none of
-# them is a mount point.
-MOUNTED=()
-for MOUNT_PATH in "${MOUNT_ORDER_PATHS[@]}"; do
-  MOUNT_PATH=$(absolute_path "${MOUNT_PATH}")
-  findmnt -M "${MOUNT_PATH}" > /dev/null 2>&1 && MOUNTED+=("${MOUNT_PATH}")
-done
-if [[ ${#MOUNTED[@]} -gt 0 ]]; then
-  DOCKER_UNIT=$(systemctl show -p LoadState -p RequiresMountsFor docker.service 2> /dev/null)
-  if [[ -z "${DOCKER_UNIT}" ]]; then
-    warn 'docker.service: systemctl failed, so the order of the mounts and Docker is not checked' \
-      "Make sure that Docker starts after the mounts on: ${MOUNTED[*]}"
-  elif [[ "${DOCKER_UNIT}" == *LoadState=not-found* ]]; then
-    warn 'docker.service: no such unit, so the order of the mounts and Docker is not checked' \
-      "Make sure that Docker starts after the mounts on: ${MOUNTED[*]}"
+# seeds an empty LDAP directory there. A mount with nofail is not
+# ordered before local-fs.target, so nothing else makes them wait.
+# Nothing is printed when none of them is a mount point.
+function check_unit_mounts() {
+  local UNIT=${1} MOUNT_PATH UNIT_STATE REQUIRED
+  local MOUNTED=() NOT_REQUIRED=()
+  shift
+  for MOUNT_PATH in "$@"; do
+    MOUNT_PATH=$(absolute_path "${MOUNT_PATH}")
+    findmnt -M "${MOUNT_PATH}" > /dev/null 2>&1 && MOUNTED+=("${MOUNT_PATH}")
+  done
+  [[ ${#MOUNTED[@]} -gt 0 ]] || return 0
+  UNIT_STATE=$(systemctl show -p LoadState -p RequiresMountsFor "${UNIT}" 2> /dev/null)
+  if [[ -z "${UNIT_STATE}" ]]; then
+    warn "${UNIT}: systemctl failed, so the order of the mounts and the unit is not checked" \
+      "Make sure that ${UNIT} starts after the mounts on: ${MOUNTED[*]}"
+  elif [[ "${UNIT_STATE}" == *LoadState=not-found* ]]; then
+    warn "${UNIT}: no such unit, so the order of the mounts and the unit is not checked" \
+      "Make sure that the service starts after the mounts on: ${MOUNTED[*]}"
   else
-    REQUIRED=$(sed -n 's/^RequiresMountsFor=//p' <<< "${DOCKER_UNIT}")
-    NOT_REQUIRED=()
+    REQUIRED=$(sed -n 's/^RequiresMountsFor=//p' <<< "${UNIT_STATE}")
     for MOUNT_PATH in "${MOUNTED[@]}"; do
       [[ " ${REQUIRED} " == *" ${MOUNT_PATH} "* ]] || NOT_REQUIRED+=("${MOUNT_PATH}")
     done
-    if [[ ${#NOT_REQUIRED[@]} -eq 0 ]]; then
-      ok "docker.service: waits for the mounts on ${#MOUNTED[@]} paths"
-    else
-      ng 'docker.service: does not wait for the mounts on:' "${NOT_REQUIRED[@]}" \
-        'sudo systemctl edit docker.service, and add these lines:' \
+    if [[ ${#NOT_REQUIRED[@]} -gt 0 ]]; then
+      ng "${UNIT}: does not wait for the mounts on:" "${NOT_REQUIRED[@]}" \
+        "sudo systemctl edit ${UNIT}, and add these lines:" \
         '[Unit]' \
         "RequiresMountsFor=${MOUNTED[*]}" \
         "See ${STORAGE_DOC}."
+    elif [[ ${#MOUNTED[@]} -eq 1 ]]; then
+      ok "${UNIT}: waits for the mount on ${MOUNTED[0]}"
+    else
+      ok "${UNIT}: waits for the mounts on ${#MOUNTED[@]} paths"
     fi
   fi
-fi
+}
+check_unit_mounts docker.service "${MOUNT_ORDER_PATHS[@]}"
+check_unit_mounts containerd.service "${CONTAINERD_PATHS[@]}"
 
 ### the clock of the Docker host
 # Every container shares this clock, and the NTP service serves it to

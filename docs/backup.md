@@ -119,7 +119,7 @@ With the data on the NVMe ([Data on the NVMe](storage.md)), a new SD card loses 
 - Once the stack is up, delete the archive in `bootstrap/`, so that it is not taken for one to restore the next time.
 - Give it another directory if the archives are elsewhere: `bin/bootstrap.sh <directory>`.
 - It tells you when `.env` lacks a variable that `.env.sample` has, as an archive of an earlier version may. It adds nothing.
-- Without `/var/lib/docker` (a new NVMe, or a new host), the first `make up` downloads and builds the images again. It needs the Internet: Docker Hub (`alpine` and the base image of FreeRADIUS), `lscr.io` (syslog-ng), the package mirrors of Alpine, and `www.openwall.com` (the source of passwdqc, for OpenSSH). When one of them does not answer, `make up` stops; running it again usually goes through.
+- Without the images in `/var/lib/docker` or `/var/lib/containerd` (a new NVMe, or a new host), the first `make up` downloads and builds the images again. It needs the Internet: Docker Hub (`alpine` and the base image of FreeRADIUS), `lscr.io` (syslog-ng), the package mirrors of Alpine, and `www.openwall.com` (the source of passwdqc, for OpenSSH). When one of them does not answer, `make up` stops; running it again usually goes through.
 
 ### A new SD card
 

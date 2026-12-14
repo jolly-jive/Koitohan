@@ -119,7 +119,7 @@ bin/backup.sh -k 14 /var/backups/koitohan
 - スタックが起動したら、`bootstrap/` のアーカイブは消してください。次のときに、戻してよいものと取り違えないためです。
 - アーカイブがほかの場所にあれば、そのディレクトリを渡します: `bin/bootstrap.sh <ディレクトリ>`。
 - `.env.sample` にある変数が `.env` になければ、知らせます(以前の版のアーカイブで起きます)。書き足しはしません。
-- `/var/lib/docker` が失われたとき(NVMe を替えたとき、新しい台)は、最初の `make up` がイメージを取り直し、ビルドし直します。インターネットにつながっている必要があります。取りに行く先は、Docker Hub(`alpine` と FreeRADIUS の土台のイメージ)、`lscr.io`(syslog-ng)、Alpine のパッケージのミラー、`www.openwall.com`(OpenSSH が使う passwdqc のソース)です。どれかが応えないと `make up` は止まります。たいていは、もう一度実行すれば通ります。
+- イメージ(`/var/lib/docker` か `/var/lib/containerd`)が失われたとき(NVMe を替えたとき、新しい台)は、最初の `make up` がイメージを取り直し、ビルドし直します。インターネットにつながっている必要があります。取りに行く先は、Docker Hub(`alpine` と FreeRADIUS の土台のイメージ)、`lscr.io`(syslog-ng)、Alpine のパッケージのミラー、`www.openwall.com`(OpenSSH が使う passwdqc のソース)です。どれかが応えないと `make up` は止まります。たいていは、もう一度実行すれば通ります。
 
 ### SD カードを替えた
 
