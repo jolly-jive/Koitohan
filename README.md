@@ -69,6 +69,8 @@ make host_check        # check the steps above
 make up
 ```
 
+On a Raspberry Pi with an NVMe or a USB SSD, put the data on it after `git clone` and before `cp .env.sample .env` (see [On a new host](docs/storage.md#on-a-new-host)).
+
 There are no passwords to set. FreeRADIUS and OpenSSH bind to OpenLDAP with their client certificates (see [Identities of FreeRADIUS and OpenSSH](docs/configuration.md#identities-of-freeradius-and-openssh)), and the administrators of OpenLDAP work inside its container, without a password (see [OpenLDAP administrators](docs/configuration.md#openldap-administrators)).
 
 `make` creates `freeradius/config/clients.conf` from `clients.conf.sample`. Replace the sample clients with your own devices before you run `make up`.
