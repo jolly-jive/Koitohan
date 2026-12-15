@@ -4,7 +4,7 @@
 
 Two Koitohan hosts can run as a pair, so that the devices keep logging in when one host is down. Each device uses both hosts as its RADIUS, syslog and NTP servers. The two OpenLDAP servers replicate the LDAP directory both ways, and either host takes changes.
 
-The smoke test runs the pair as two OpenLDAP containers on one Docker host. What one host cannot show has been tried on two machines of different architectures, a Raspberry Pi (aarch64) and a PC with WSL2 (amd64), which reached each other over a VPN: the address in the certificate, the limit on the sources of LDAPS, and a cut in the network between the hosts. Not tried yet are two Raspberry Pi on one LAN, and the limit on the sources of LDAPS on the PC, where the firewall of Windows stood in front of it.
+The smoke test runs the pair as two OpenLDAP containers on one Docker host. What one host cannot show has been tried on two machines of different architectures, a Raspberry Pi (aarch64) and a PC with WSL2 (amd64), which reached each other over a VPN: the address in the certificate, the limit on the sources of LDAPS, and a cut in the network between the hosts. On two Raspberry Pi on one LAN, the address in the certificate and the limit on the sources of LDAPS have been tried as well, and so has a device turning to the other host when one host stopped.
 
 ## What the hosts share
 
@@ -53,7 +53,7 @@ Host A is the Koitohan that runs now. Host B is new.
    make down && make up
    ```
 
-5. On host B, start the stack. Its OpenLDAP is empty, and receives the whole LDAP directory from host A before it serves anything. Until then, FreeRADIUS on host B does not answer and nobody can log in over SSH there. OpenSSH there gives up waiting after about 90 seconds and is started again by Docker, until the data is here, so `bin/check_services.sh` shows `restarted N times` for it later: nothing is wrong. Host B receives nothing until host A has its CA (step 3). Its log says when it is done:
+5. On host B, start the stack. Its OpenLDAP is empty, and receives the whole LDAP directory from host A before it serves anything. Until then, FreeRADIUS on host B does not answer and nobody can log in over SSH there. If receiving takes longer than about 90 seconds, OpenSSH there gives up waiting and is started again by Docker, until the data is here. Then `bin/check_services.sh` shows `restarted N times` for it later: nothing is wrong. Host B receives nothing until host A has its CA (step 3). Its log says when it is done:
 
    ```sh
    make up
