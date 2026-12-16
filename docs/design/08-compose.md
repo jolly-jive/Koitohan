@@ -207,6 +207,13 @@ SD カードや NVMe を取り替えたあと（9.1 節のレイアウト）、�
 - マウントの確認は、`/etc/fstab` のファイルシステム（`noauto` を除く）がすべてマウントされていること、加えて LVM の PV がホストにあれば `openldap/data` と `openldap/config` がマウントポイントであること。焼き直した SD カードの `/etc/fstab` には LV の行がなく、前者だけでは気づけない。LVM を使わない環境では、後者は何もしない。
 - スモークテストは、テスト用のスタックに対して①、③、④（の2回）を通す。設定の書き込み先は環境変数（`KOITOHAN_BOOTSTRAP_ROOT`）で `tests/generated/` の下に変え、本番の `.env` に触れない。マウントの確認は、Docker ホストのものをそのまま見る。
 
+**2026-12-16 に決めたこと**（raspie02 で SD カードを替えて確かめた結果から）
+
+- 壊れた SD カードは `make down` できないまま替わる。`/var/lib/docker` は NVMe にあるので、古い SD カードのときのコンテナが残り、再起動のポリシー（`unless-stopped`）で、Docker が起動したときに起動し直される。clone した直後でマウント元のファイル（証明書、`clients.conf`、`ldap_openldap`）がないので、Docker がそれを root 所有の空のディレクトリとして作り、あとの `make` が書けずに止まる（「Is a directory」）。`.env` がないので `make down` でも消せない。
+- 防ぐのは手順で、Docker を止めたまま論理ボリュームをマウントし、`bin/bootstrap.sh` と `make` を済ませてから Docker を起動する。ファイルがそろっていれば、古いコンテナも正しく起動し、`make up` が作り直す。
+- それでも残っていたときのために、`bin/bootstrap.sh` は③と④で、このリポジトリのコンテナ（compose のラベル `com.docker.compose.project.working_dir`）と、マウント元のうち root 所有の空のディレクトリを探し、あれば何も変えずに止まって、消すコマンド（`docker rm -f` と `sudo rmdir`）を示す。消すのはこいとはん管理者（`sudo` を使わない、というスクリプトの決まりのため）。マウント元は、`.env` がなくても読めるよう、`docker compose config --no-interpolate` で compose.yaml から取る。`configs/` と `incoming/`（マウントしていなければ root の所有が正しい）、`openldap/data` と `openldap/config`（OpenLDAP が起動のたびに自分のものにする）は除く。Docker が止まっていればコンテナは見えないが、そのときは害もない。
+- ③の最後の、冗長構成で CA を渡し直す案内は、戻したあとの `.env` で判断する。以前は戻す前に判断していたため、`.env` のない③では一度も出なかった（スモークテストは環境変数で渡していたので気づけなかった）。
+
 ### 稼働の確認
 
 本プロダクトのサービスは、止まっても気づかれにくい。

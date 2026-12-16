@@ -32,7 +32,10 @@
 # when a filesystem of /etc/fstab is not mounted, or when there is an
 # LVM physical volume on the host and openldap/data is not a mount
 # point: the LDAP directory would look empty and be put back on the SD
-# card. A host of a pair does not restore the LDAP directory in 2: it
+# card. In 3 and 4 it also stops at the containers of the old SD card,
+# and at the empty directories that Docker made for them in place of
+# missing files, and tells how to remove them. A host of a pair does not
+# restore the LDAP directory in 2: it
 # receives it from the other host (section 12.1). The LDAP directory is
 # loaded by bin/restore_ldap.sh.
 #
@@ -114,14 +117,55 @@ case "${HAS_SETTINGS}${HAS_LDAP}" in
 esac
 echo "State ${STATE}: ${WHAT}."
 
-# the other host of a pair, as compose would have it: the environment first
-PEER=${OPENLDAP_PEER_ADDRESS-}
-if [[ -z "${PEER}" && -f "${TARGET}/.env" ]]; then
-  PEER=$(sed -n "s/^OPENLDAP_PEER_ADDRESS=//p" "${TARGET}/.env" | tail -n 1)
-  PEER=${PEER//[\'\"]/}
+### what Docker left on the NVMe
+# With no .env, the containers that Docker has are those of the old SD
+# card: /var/lib/docker is on the NVMe. Docker starts them again with
+# the host (restart: unless-stopped), and makes each missing source of a
+# bind mount an empty directory owned by root, also where make or this
+# script writes a file. make down cannot remove them with no .env. With
+# Docker stopped, none is seen, and none is a harm: once make has run,
+# they find what they mount. configs/ and incoming/ are meant to be owned
+# by root when nothing is mounted, and OpenLDAP takes openldap/data and
+# config at every start.
+if [[ ${STATE} == 3 || ${STATE} == 4 ]]; then
+  STALE=$(docker ps -a --filter "label=com.docker.compose.project.working_dir=${TARGET}" \
+            --format '{{.Names}}' 2> /dev/null | sort)
+  MADE=()
+  SOURCES=$(docker compose --project-directory "${TARGET}" -f "${ROOT_DIR}/compose.yaml" --env-file /dev/null \
+              config --no-interpolate --no-env-resolution 2> /dev/null | sed -n 's|^ *source: \(/.*\)$|\1|p' | sort -u)
+  while read -r SOURCE; do
+    case "${SOURCE#${TARGET}/}" in
+      ''|tftpd-hpa/tftpboot/configs|tftpd-hpa/tftpboot/incoming|openldap/data|openldap/config) continue ;;
+    esac
+    findmnt -M "${SOURCE}" > /dev/null 2>&1 && continue
+    [[ -d "${SOURCE}" && $(stat -c '%u' "${SOURCE}") == 0 && -r "${SOURCE}" && -z "$(ls -A "${SOURCE}")" ]] \
+      && MADE+=("${SOURCE#${TARGET}/}")
+  done <<< "${SOURCES}"
+  if [[ -n "${STALE}" || ${#MADE[@]} -gt 0 ]]; then
+    MESSAGE="Docker has what the old stack left (/var/lib/docker on the NVMe?).
+Nothing was changed. Remove them in ${TARGET}, then run this again:"
+    [[ -n "${STALE}" ]] && MESSAGE="${MESSAGE}
+  docker rm -f ${STALE//$'\n'/ }"
+    (( ${#MADE[@]} > 0 )) && MESSAGE="${MESSAGE}
+  sudo rmdir ${MADE[*]}"
+    die "${MESSAGE}
+The containers come back with make up. The directories are empty, and
+owned by root: Docker made them in place of files that were not there."
+  fi
 fi
-IN_PAIR=no
-[[ -n "${PEER}" && "${PEER}" != none ]] && IN_PAIR=yes
+
+# the other host of a pair, as compose would have it: the environment
+# first, then .env, which in 3 and 4 is not there until it is put back
+function find_peer() {
+  PEER=${OPENLDAP_PEER_ADDRESS-}
+  if [[ -z "${PEER}" && -f "${TARGET}/.env" ]]; then
+    PEER=$(sed -n "s/^OPENLDAP_PEER_ADDRESS=//p" "${TARGET}/.env" | tail -n 1)
+    PEER=${PEER//[\'\"]/}
+  fi
+  IN_PAIR=no
+  [[ -n "${PEER}" && "${PEER}" != none ]] && IN_PAIR=yes
+}
+find_peer
 
 if [[ ${STATE} == 2 && ${IN_PAIR} == yes ]]; then
   die "This host is one of a pair (OPENLDAP_PEER_ADDRESS=${PEER}), so the LDAP directory is not
@@ -298,6 +342,9 @@ done
 if [[ ${STATE} == 2 ]]; then
   "${ROOT_DIR}/bin/restore_ldap.sh" "${ARCHIVE}" || exit 1
 fi
+
+# .env may have been put back just now
+find_peer
 
 # An archive of an earlier version may lack variables added since.
 if [[ -f "${TARGET}/.env" ]]; then

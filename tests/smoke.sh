@@ -93,7 +93,7 @@ function remove_test_volumes() {
 
 function cleanup() {
   rm -f "${ASKPASS}"
-  docker rm -f -v "${EGRESS_NAME}" > /dev/null 2>&1
+  docker rm -f -v "${EGRESS_NAME}" "${STALE_NAME}" > /dev/null 2>&1
   # --profile on the command line replaces COMPOSE_PROFILES, so ntp is named again
   if [[ -n "${KEEP}" ]]; then
     echo "test stack left up: ${COMPOSE[*]} --profile pair --profile ntp down -v && rm -rf tests/generated"
@@ -254,6 +254,8 @@ function ssh_run() {
 # lets out EGRESS_PORT. The checks show EGRESS_VALUE, the value that the
 # openssh container runs with.
 EGRESS_NAME='koitohan-test-egress'
+# a container of the old stack, as bin/bootstrap.sh finds after a new SD card
+STALE_NAME='koitohan-test-stale'
 EGRESS_PORT=8080
 EGRESS_REPLY='koitohan-egress'
 EGRESS_VALUE="${OPENSSH_EGRESS}"
@@ -2298,6 +2300,24 @@ OUT=$("${BOOT[@]}" 2>&1 < /dev/null)
 check_found 'bootstrap' 'not a backup' 'not a backup, left out' "${OUT}"
 check_found 'bootstrap' 'state 1' 'nothing is changed in state 1' "${OUT}"
 
+# 3 with what the old stack left: Docker on the NVMe has a container of
+# the old SD card, and made a missing file an empty directory owned by
+# root. bootstrap.sh stops before changing anything, and tells how to
+# remove them. The label is the one compose gives its containers.
+rm -rf "${BOOT_ROOT}" && mkdir -p "${BOOT_ROOT}/CA"
+docker run --name "${STALE_NAME}" --label "com.docker.compose.project.working_dir=${BOOT_ROOT}" \
+  -v "${BOOT_ROOT}/CA/default-ca.pem:/stale" --entrypoint true koitohan/openssh > /dev/null 2>&1
+OUT=$(printf 'yes\n' | "${BOOT[@]}" 2>&1)
+WHY=''
+grep -q -F "docker rm -f ${STALE_NAME}" <<< "${OUT}" || WHY="${WHY} (container)"
+grep -q -F 'sudo rmdir CA/default-ca.pem' <<< "${OUT}" || WHY="${WHY} (directory)"
+[[ -e "${BOOT_ROOT}/.env" ]] && WHY="${WHY} (changed)"
+[[ -z "${WHY}" ]] && OUT="${OUT}"$'\n''stopped at what was left'
+check_found 'bootstrap' 'old stack' 'stopped at what was left' "${OUT}"
+# The rm -rf below takes the directory of root without sudo: its parent
+# is ours.
+docker rm -f -v "${STALE_NAME}" > /dev/null 2>&1
+
 # 3: a new SD card, and make run before it: no .env, clients.conf of
 # the sample. Each comes from the newest archive, the one in its place
 # is kept, and the LDAP directory is left alone.
@@ -2319,6 +2339,23 @@ cmp -s "${KEPT[0]}" freeradius/config/clients.conf.sample || WHY="${WHY} (kept)"
 [[ -z "$(find "${BOOT_ROOT}" -name '*.bootstrap-*' ! -name 'clients.conf.bootstrap-*')" ]] || WHY="${WHY} (kept what was not there)"
 [[ -z "${WHY}" ]] && OUT='put back'
 check_found 'bootstrap' 'state 3' 'put back' "${OUT}"
+
+# 3 on a host of a pair: the note on the CA follows the .env put back,
+# which was not there when the state was told. The archive is a copy
+# with the other host in .env, newer than the others. Without the
+# OPENLDAP_PEER_ADDRESS of this test, bootstrap.sh reads .env.
+PAIR_COPY_DIR="${KOITOHAN_GENERATED_ROOT}/bootstrap-pair"
+PAIR_COPY="${BACKUP_DIR}/koitohan-pair-copy.tar.gz"
+rm -rf "${PAIR_COPY_DIR}" && mkdir -p "${PAIR_COPY_DIR}"
+tar -x -p -z -f "${ARCHIVE}" -C "${PAIR_COPY_DIR}"
+sed -i '/^OPENLDAP_PEER_ADDRESS=/d' "${PAIR_COPY_DIR}/.env"
+echo "OPENLDAP_PEER_ADDRESS='${PEER_ADDRESS}'" >> "${PAIR_COPY_DIR}/.env"
+sed -i "s/^date: .*/date: $(date -d '+1 minute' '+%Y-%m-%d %H:%M:%S %z')/" "${PAIR_COPY_DIR}/koitohan-backup.txt"
+(cd "${PAIR_COPY_DIR}" && find . -type f -printf '%P\n' | tar -c -z -f "${PAIR_COPY}" --no-recursion -T -)
+rm -rf "${BOOT_ROOT}" && mkdir -p "${BOOT_ROOT}"
+OUT=$(printf 'yes\n' | env -u OPENLDAP_PEER_ADDRESS "${BOOT[@]}" 2>&1)
+check_found 'bootstrap' 'state 3 pair' 'This host is one of a pair' "${OUT}"
+rm -rf "${PAIR_COPY_DIR}" "${PAIR_COPY}"
 
 # the container goes with its anonymous volumes
 "${COMPOSE[@]}" rm -s -f -v openldap > /dev/null 2>&1
