@@ -69,7 +69,7 @@ make host_check        # ここまでの手作業を確かめる
 make up
 ```
 
-NVMe や USB の SSD のある Raspberry Pi では、`git clone` のあと、`cp .env.sample .env` の前に、データをそちらに置いてください(「[新しいホストで](docs/storage.ja.md#新しいホストで)」を参照)。
+NVMe や USB の SSD のある Raspberry Pi では、データをそちらに置けます。その場合は、このクイックスタートの代わりに「[新しいホストで](docs/storage.ja.md#新しいホストで)」に従ってください。OS を入れるところから、スタックを起動するところまでを書いています。
 
 設定するパスワードはありません。FreeRADIUS と OpenSSH はクライアント証明書で OpenLDAP に bind し(「[FreeRADIUS と OpenSSH の身元](docs/configuration.ja.md#freeradius-と-openssh-の身元)」を参照)、OpenLDAP の管理者はそのコンテナの中から、パスワードなしで作業します(「[OpenLDAP の管理者](docs/configuration.ja.md#openldap-の管理者)」を参照)。
 

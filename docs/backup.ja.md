@@ -123,63 +123,514 @@ bin/backup.sh -k 14 /var/backups/koitohan
 
 ### SD カードを替えた
 
-1. 新しい SD カードを、以前と同じに用意します。Raspberry Pi OS、同じホスト名、Docker、同じパスへのリポジトリの clone です。アーカイブのコミットが古ければ、それに切り替えます(「[新しいホストに復元する](#新しいホストに復元する)」の手順 1)。
-2. 「[データを NVMe に置く](storage.ja.md#稼働中の-koitohan-を-nvme-に移す)」に従って、ボリュームをマウントし直します。
-   1. 手順 1 からは `sudo apt install lvm2` だけを実行します。**手順 1 のほかのコマンドは実行しないこと。NVMe が消えます。**
-   2. 手順 5 の `/etc/fstab` の行を入れます。
-   3. 手順 6 の設定を入れます。
-   4. `sudo systemctl daemon-reload && sudo mount -a` を実行します。
-   5. ジャーナルも残します(「[ジャーナルを残す](storage.ja.md#ジャーナルを残す)」)。
-3. 設定を戻し、残りを作って起動します。
+SD カードが壊れたときや、OS を入れ直すときの手順です。NVMe の論理ボリューム(LDAP ディレクトリ、ログ、Docker のイメージ、ファームウェア、バックアップ)は、そのまま使います。SD カードにあった設定(`.env`、`clients.conf`、ホスト鍵)は、NVMe の上のいちばん新しいアーカイブから戻します。そのアーカイブのあとに変えた設定は失われます。
+
+**NVMe を初期化するコマンド(`pvcreate`、`vgcreate`、`lvcreate`、`mkfs`)は実行しないでください。NVMe の中身が消えます。** この手順には出てきません。
+
+以下では、リポジトリを `/srv/koitohan` に置きます。以前と違うパスに置いていたときは、`/srv/koitohan` をすべて以前のパスに読み替えてください。論理ボリュームは、リポジトリのパスにマウントします。
+
+1. 新しい SD カードに、Raspberry Pi Imager で Raspberry Pi OS Lite(64-bit)を書き込みます。Imager で、ユーザー、SSH、ネットワークを設定します。
+   - ユーザーは、以前と同じ名前にします。Imager で作る最初のユーザーは uid 1000 になり、NVMe の上のファイル(ログやバックアップ)の所有者と合います。
+   - ホスト名は、以前と違っても構いません。証明書の `OU` と、バックアップのファイル名に入るだけです。[冗長構成](pair.ja.md)では、2台で違う名前にしておくと、ログでどちらの台かを見分けられます。
+
+2. 起動したら、ログインして OS を新しくし、再起動の要る設定を済ませます。
+
+   ```sh
+   sudo apt update && sudo apt full-upgrade
+   sudo sed -i '1 s/$/ cgroup_enable=memory/' /boot/firmware/cmdline.txt
+   ```
+
+   2行目は、cgroup の memory コントローラを有効にします。[SSH](ssh.ja.md) の利用者作業用コンテナのメモリの上限に要ります。
+
+   Raspberry Pi 5 に RTC の電池を載せているときは、充電を有効にします。
+
+   ```sh
+   printf '\n[all]\ndtparam=rtc_bbat_vchg=3000000\n' | sudo tee -a /boot/firmware/config.txt
+   ```
+
+   そのあと再起動します。
+
+   ```sh
+   sudo reboot
+   ```
+
+3. Docker と LVM を入れ、Docker を止めます。Docker は、[Docker の手順](https://docs.docker.com/engine/install/debian/)のとおりに apt のリポジトリを足してから入れます。
+
+   ```sh
+   sudo apt install docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin lvm2
+   sudo usermod -aG docker "$USER"
+   sudo systemctl stop docker.socket docker.service containerd.service
+   sudo vgchange -ay koitohan
+   sudo lvs koitohan
+   ```
+
+   最後の行で、論理ボリュームが以前のとおり並ぶことを確かめます。
+
+   **ここから手順 8 の再起動まで、Docker を止めたままにし、ホストを再起動しないでください。** NVMe の `/var/lib/docker` には、古い SD カードで動いていたコンテナが残っています。Docker が起動すると、それらも起動し、まだないファイル(証明書や `clients.conf`)の代わりに、root 所有の空のディレクトリを作ります。そうなると、手順 6 の `make` が失敗します。設定を戻して `make` を実行すれば、古いコンテナも正しく起動します。
+
+   `usermod` を反映するため、一度ログアウトして、ログインし直します。
+
+4. リポジトリを clone します。
+
+   ```sh
+   sudo mkdir /srv/koitohan
+   sudo chown "$USER": /srv/koitohan
+   git clone https://github.com/jolly-jive/Koitohan.git /srv/koitohan
+   cd /srv/koitohan
+   ```
+
+   以降は、このディレクトリで実行します。
+
+5. 論理ボリュームをマウントします。新しい SD カードと clone した直後のリポジトリには、マウントポイントのうち4つ(`/var/backups/koitohan`、`openldap/data`、`tftpboot/configs`、`tftpboot/incoming`)がないので、root の所有で作ります。
+
+   ```sh
+   R=$PWD
+   sudo mkdir -p /var/backups/koitohan openldap/data tftpd-hpa/tftpboot/configs tftpd-hpa/tftpboot/incoming
+
+   OPTS=noatime,nodev,nosuid,noexec,nofail,x-systemd.device-timeout=10s
+   sudo tee -a /etc/fstab > /dev/null <<EOF
+   # Koitohan on the NVMe (docs/storage.md)
+   /dev/koitohan/docker      /var/lib/docker              ext4 noatime,nofail,x-systemd.device-timeout=10s 0 2
+   /dev/koitohan/containerd  /var/lib/containerd          ext4 noatime,nofail,x-systemd.device-timeout=10s 0 2
+   /dev/koitohan/varlog      /var/log                     ext4 ${OPTS} 0 2
+   /dev/koitohan/ldap-data   ${R}/openldap/data           ext4 ${OPTS} 0 2
+   /dev/koitohan/ldap-config ${R}/openldap/config         ext4 ${OPTS} 0 2
+   /dev/koitohan/syslog      ${R}/syslog-ng/log           ext4 ${OPTS} 0 2
+   /dev/koitohan/radius      ${R}/freeradius/log          ext4 ${OPTS} 0 2
+   /dev/koitohan/tftplog     ${R}/tftpd-hpa/log           ext4 ${OPTS} 0 2
+   /dev/koitohan/configs     ${R}/tftpd-hpa/tftpboot/configs  ext4 ${OPTS} 0 2
+   /dev/koitohan/incoming    ${R}/tftpd-hpa/tftpboot/incoming ext4 ${OPTS} 0 2
+   /dev/koitohan/firmware    ${R}/tftpd-hpa/tftpboot/firmware ext4 ${OPTS} 0 2
+   /dev/koitohan/backup      /var/backups/koitohan        ext4 ${OPTS} 0 2
+   EOF
+
+   sudo mkdir -p /etc/systemd/system/docker.service.d
+   sudo tee /etc/systemd/system/docker.service.d/koitohan-mounts.conf > /dev/null <<EOF
+   [Unit]
+   RequiresMountsFor=/var/lib/docker /var/lib/containerd ${R}/openldap/data ${R}/openldap/config ${R}/syslog-ng/log ${R}/freeradius/log ${R}/tftpd-hpa/log ${R}/tftpd-hpa/tftpboot/firmware ${R}/tftpd-hpa/tftpboot/incoming
+   EOF
+   sudo mkdir -p /etc/systemd/system/containerd.service.d
+   printf '[Unit]\nRequiresMountsFor=/var/lib/containerd\n' | sudo tee /etc/systemd/system/containerd.service.d/koitohan-mounts.conf > /dev/null
+
+   sudo mkdir -p /etc/systemd/journald.conf.d
+   printf '[Journal]\nStorage=persistent\n' | sudo tee /etc/systemd/journald.conf.d/50-koitohan-persistent.conf > /dev/null
+
+   sudo systemctl daemon-reload
+   sudo mount -a
+   findmnt -rn -o TARGET,SOURCE | grep -c koitohan
+   ```
+
+   - `/etc/fstab` の行で、起動のときに論理ボリュームがマウントされます。`nofail` があるので、NVMe が壊れても OS は起動します。
+   - `docker.service.d` と `containerd.service.d` の設定で、Docker と containerd は、マウントを待ってから起動します。どれかがマウントされていなければ起動しません。空のディレクトリの上でスタックが動き、OpenLDAP が空の LDAP ディレクトリを作るのを防ぎます。
+   - `journald.conf.d` の設定で、systemd のジャーナルを `/var/log`(NVMe)に残します。Raspberry Pi OS は、既定ではメモリに置きます。
+   - 最後の行が `12` なら、すべての論理ボリュームがマウントされています。
+
+6. 設定を戻し、`make` で残りを作ります。
 
    ```sh
    bin/bootstrap.sh
-   make
-   make host_check
-   make up
    ```
 
-   `make host_check` が示す `sudo` の作業(logrotate の設定など)も行います。
+   `bin/bootstrap.sh` は、`State 3: the LDAP directory is here, the settings are not (a new SD card?).` と表示し、`/var/backups/koitohan` のいちばん新しいアーカイブから、`.env`、`clients.conf`、`openssh/hostkeys` を戻すと示します。
 
-`make` は新しい CA を作ります。[冗長構成](pair.ja.md)では、この台の `CA/default-ca.pem` をもう片方の台の `openldap/peer/ca.pem` に、もう片方の台の CA をこの台の `openldap/peer/ca.pem` に置き、両方で `make down && make up` します。それまで、2台は複製しません。`bin/bootstrap.sh` も、最後にこのことを知らせます。
+   - ホスト名を変えたときは、`NOTE: taken on another host than this one` が出ます。そのままで構いません。
+   - `NOTE: this repository is at another commit` が出たら、アーカイブを取ったときのコミットに合わせます。`no` と答えて止め、`git checkout <表示されたコミット>` を実行してから、`bin/bootstrap.sh` をやり直します。
+   - 古いコンテナや root 所有のディレクトリのことで止まったら、Docker が起動してしまっています。表示されたコマンドで片付けてから、やり直します。
+
+   よければ `yes` と答えます。そのあと、次を実行します。
+
+   ```sh
+   make
+   sudo install -m 644 -o root -g root logrotate/koitohan /etc/logrotate.d/koitohan
+   ```
+
+   `make` は、新しい CA と証明書を作ります。2行目は、ログを切り替える logrotate の設定を置きます。SD カードの上にあったので、失われています。
+
+7. [冗長構成](pair.ja.md)の台なら、起動する前に、CA の証明書を互いに渡し直します。`make` でこの台の CA が新しくなり、もう片方の台の CA(`openldap/peer/ca.pem`)はアーカイブに入っていないためです。`<もう片方の台>` は、そのアドレスです。
+
+   ```sh
+   scp <もう片方の台>:/srv/koitohan/CA/default-ca.pem openldap/peer/ca.pem
+   scp CA/default-ca.pem <もう片方の台>:/srv/koitohan/openldap/peer/ca.pem
+   openssl x509 -noout -fingerprint -sha256 -in CA/default-ca.pem
+   openssl x509 -noout -fingerprint -sha256 -in openldap/peer/ca.pem
+   ```
+
+   もう片方の台でも同じ2つを表示し、この台の `CA/default-ca.pem` と向こうの `openldap/peer/ca.pem`、向こうの `CA/default-ca.pem` とこの台の `openldap/peer/ca.pem` が、それぞれ同じであることを確かめます。
+
+   1台の構成なら、この手順は飛ばします。
+
+8. 再起動します。起動のときにすべてがマウントされ、Docker がそれを待ってから起動することを確かめられます。
+
+   ```sh
+   sudo reboot
+   ```
+
+9. 確かめて、スタックを起動します。
+
+   ```sh
+   cd /srv/koitohan
+   make host_check
+   make up
+   bin/check_services.sh
+   ```
+
+   - `make host_check` は、すべて `OK` か `SKIP` になるはずです。`storage`、`docker.service`、`containerd.service` の行で、データが NVMe にあり、Docker がマウントを待つことがわかります。
+   - [冗長構成](pair.ja.md)の台なら、もう片方の台で `make down && make up` を実行して、新しい CA を読み込ませます。そのあと、両方の台の `bin/check_services.sh` が `OK pair: the same ... entries as the other host` を出すことを確かめます。
+
+10. 機器から RADIUS でログインできること、機器のログが `syslog-ng/log/Hosts/` に届くことを確かめます。ユーザーが SSH でログインしても、ホスト鍵は以前と同じなので、警告は出ません。
+
+古い SD カードは、問題がないと確信できるまで取っておきます。挿し直せば、以前の状態に戻せます。
 
 ### NVMe を替えた
 
-1. 「[NVMe がマウントされていないとき](storage.ja.md#nvme-がマウントされていないとき)」の新しい NVMe の手順で、ボリュームを作ってマウントします。
-2. Docker ホストの外からアーカイブを写し、LDAP ディレクトリを戻して起動します。
+NVMe が壊れて、新しい NVMe に替えたときの手順です。SD カードの OS と設定(`.env`、`clients.conf`、ホスト鍵、`/etc/fstab` の行、Docker の設定)は、そのまま使います。NVMe にあった LDAP ディレクトリは、Docker ホストの外のアーカイブから戻します。ログ、Docker のイメージ、ファームウェア、NVMe の上のバックアップは失われます。
+
+- [冗長構成](pair.ja.md)の台は、LDAP ディレクトリをアーカイブから戻さず、もう片方の台からすべて受け取ります。アーカイブは要りません。
+- Docker のイメージは、最初の `make up` が取り直し、ビルドし直します。インターネットにつながっている必要があります(上の「イメージ」の項目)。
+
+以下では、リポジトリが `/srv/koitohan` にあるものとします。コマンドは、そのディレクトリで、スタックを動かすユーザーとして実行します。
+
+1. 新しい NVMe を取り付けて、起動します。論理ボリュームがマウントされないので、Docker は起動しません(そのように設定してあります)。念のため止めます。
 
    ```sh
-   mkdir -p /var/backups/koitohan/bootstrap
-   install -m 600 <アーカイブ> /var/backups/koitohan/bootstrap/
-   bin/bootstrap.sh
-   make up
+   cd /srv/koitohan
+   sudo systemctl stop docker.socket docker.service containerd.service
    ```
 
-3. ファームウェアを `tftpd-hpa/tftpboot/firmware/` に戻します。
+2. 論理ボリュームを作ります。**新しい NVMe の中身はすべて消えます。** `lsblk` で新しい NVMe の名前を確かめ、`DISK` に入れます。NVMe なら `/dev/nvme0n1`、USB でつないだ SSD なら `/dev/sda` のような名前です。SD カード(`/dev/mmcblk0`)を指定しないでください。
 
-冗長構成の台は、LDAP ディレクトリをバックアップから戻しません。`bin/bootstrap.sh` は止まって `make up` を案内し、台はもう片方の台からすべてを受け取ります。両方の台で失われたときは、片方を `bin/restore_ldap.sh` で戻します(「[冗長構成の復元](#冗長構成の復元)」)。
+   ```sh
+   lsblk
+   DISK=/dev/nvme0n1
+   sudo wipefs -a "${DISK}"
+   sudo pvcreate "${DISK}"
+   sudo vgcreate koitohan "${DISK}"
+   sudo lvcreate -L 16G  -n docker      koitohan
+   sudo lvcreate -L 16G  -n containerd  koitohan
+   sudo lvcreate -L 4G   -n varlog      koitohan
+   sudo lvcreate -L 2G   -n ldap-data   koitohan
+   sudo lvcreate -L 256M -n ldap-config koitohan
+   sudo lvcreate -L 28G  -n syslog      koitohan
+   sudo lvcreate -L 2G   -n radius      koitohan
+   sudo lvcreate -L 1G   -n tftplog     koitohan
+   sudo lvcreate -L 1G   -n configs     koitohan
+   sudo lvcreate -L 1G   -n incoming    koitohan
+   sudo lvcreate -L 4G   -n firmware    koitohan
+   sudo lvcreate -L 2G   -n backup      koitohan
+   for LV in docker containerd varlog ldap-data ldap-config syslog radius tftplog configs incoming firmware backup; do
+     sudo mkfs.ext4 -q -L "${LV}" "/dev/koitohan/${LV}"
+   done
+   ```
+
+   新しい NVMe にパーティションがあるときは、`wipefs` の前に `sudo wipefs -a ${DISK}p*`(USB の SSD なら `${DISK}?*`)で消し、`sudo blockdev --rereadpt "${DISK}"` を実行します。
+
+3. いまの `/var/log` を、新しい `varlog` の論理ボリュームに写します。NVMe がないあいだ、`/var/log` は SD カードの上のディレクトリで、ホストはそこに書いています。パッケージがインストールのときに作ったディレクトリも、そこにあります。
+
+   ```sh
+   sudo mkdir -p /mnt/koitohan
+   sudo mount /dev/koitohan/varlog /mnt/koitohan \
+     && sudo rmdir /mnt/koitohan/lost+found \
+     && sudo rsync -aHAX --numeric-ids /var/log/ /mnt/koitohan/
+   sudo umount /mnt/koitohan
+   ```
+
+4. 論理ボリュームをマウントします。`/etc/fstab` の行と Docker の設定は SD カードに残っているので、マウントするだけです。
+
+   ```sh
+   sudo mount -a
+   findmnt -rn -o TARGET,SOURCE | grep -c koitohan
+   ```
+
+   最後の行が `12` なら、すべての論理ボリュームがマウントされています。
+
+5. 新しい論理ボリュームに、所有者とパーミッションを与えます。`mkfs.ext4` が作る `lost+found` を消し、git が追跡しているファイル(`.gitkeep`)を置き直します。OpenLDAP のディレクトリの所有者は、OpenLDAP が起動のときに整えます。
+
+   ```sh
+   for DIR in openldap/data openldap/config syslog-ng/log freeradius/log tftpd-hpa/log tftpd-hpa/tftpboot/configs tftpd-hpa/tftpboot/incoming tftpd-hpa/tftpboot/firmware /var/backups/koitohan; do
+     sudo rmdir "${DIR}/lost+found"
+   done
+   sudo touch openldap/config/.gitkeep syslog-ng/log/.gitkeep freeradius/log/.gitkeep tftpd-hpa/log/.gitkeep tftpd-hpa/tftpboot/firmware/.gitkeep
+   sudo chown "$USER": syslog-ng/log tftpd-hpa/log /var/backups/koitohan
+   sudo chmod 700 /var/backups/koitohan
+   sudo chown -R 101:101 freeradius/log
+   sudo chown 1000:10001 tftpd-hpa/tftpboot/configs tftpd-hpa/tftpboot/incoming tftpd-hpa/tftpboot/firmware
+   sudo chmod 2770 tftpd-hpa/tftpboot/configs tftpd-hpa/tftpboot/incoming tftpd-hpa/tftpboot/firmware
+   git status --short
+   ```
+
+   最後の行が何も出さなければ、リポジトリは元どおりです。
+
+6. 再起動します。起動のときにすべてがマウントされ、Docker がそれを待ってから起動することを確かめられます。Docker は空の論理ボリュームの上で起動します。
+
+   ```sh
+   sudo reboot
+   ```
+
+7. LDAP ディレクトリを戻します。
+
+   - 1台の構成: Docker ホストの外のアーカイブを1つだけ、`/var/backups/koitohan/bootstrap/` に写します。そこに置くことが「これを戻してよい」という意思表示になります。
+
+     ```sh
+     cd /srv/koitohan
+     mkdir -p /var/backups/koitohan/bootstrap
+     install -m 600 <アーカイブ> /var/backups/koitohan/bootstrap/
+     bin/bootstrap.sh
+     ```
+
+     `bin/bootstrap.sh` は、`State 2: the settings are here, the LDAP directory is empty (a new NVMe?).` と表示し、アーカイブの LDAP ディレクトリを読み込むと示します。よければ `yes` と答えます。
+
+   - [冗長構成](pair.ja.md)の台: アーカイブは使いません。次の手順の `make up` で、もう片方の台からすべてを受け取ります。
+
+8. スタックを起動して、確かめます。
+
+   ```sh
+   cd /srv/koitohan
+   make host_check
+   make up
+   bin/check_services.sh
+   ```
+
+   - `make host_check` は、すべて `OK` か `SKIP` になるはずです。
+   - 最初の `make up` は、イメージを取り直してビルドするので、時間がかかります。
+   - [冗長構成](pair.ja.md)の台は、もう片方の台から受け取り終わるまで使えません。終わったことは `docker compose logs -f openldap` の `received the data from the other host` でわかります。待つあいだ、OpenSSH が起動し直すことがあります。そのあと、両方の台の `bin/check_services.sh` が `OK pair: the same ... entries as the other host` を出すことを確かめます。
+
+9. ファームウェアを `tftpd-hpa/tftpboot/firmware/` に置き直します。バックアップには入っていません。
+
+10. `/var/backups/koitohan/bootstrap/` に写したアーカイブを消します。次に `bin/bootstrap.sh` を使うとき、戻してよいものと取り違えないためです。
+
+    ```sh
+    rm /var/backups/koitohan/bootstrap/*
+    ```
+
+11. 機器から RADIUS でログインできること、機器のログが `syslog-ng/log/Hosts/` に届くことを確かめます。
 
 ### 新しい台、または両方を替えた
 
-1. 「[SD カードを替えた](#sd-カードを替えた)」の手順 1 のとおりにホストを用意します。
-2. 「[NVMe がマウントされていないとき](storage.ja.md#nvme-がマウントされていないとき)」の新しい NVMe の手順で、ボリュームを作ってマウントします。
-3. 移す手順の、手順 5 の `/etc/fstab` の行と、手順 6 の設定も入れます。
+SD カードと NVMe の両方を失ったとき、または新しい Raspberry Pi に組み直すときの手順です。設定(`.env`、`clients.conf`、ホスト鍵)と LDAP ディレクトリを、Docker ホストの外のアーカイブから戻します。ログ、Docker のイメージ、ファームウェアは失われます。
 
-そのあと、次を実行します。
+- [冗長構成](pair.ja.md)の台は、LDAP ディレクトリをアーカイブから戻さず、もう片方の台からすべて受け取ります。設定は、アーカイブから戻します。
+- Docker のイメージは、最初の `make up` が取り直し、ビルドし直します。インターネットにつながっている必要があります(上の一覧の、イメージの項目)。
 
-```sh
-mkdir -p /var/backups/koitohan/bootstrap
-install -m 600 <アーカイブ> /var/backups/koitohan/bootstrap/
-bin/bootstrap.sh       # 設定を戻す
-make
-bin/bootstrap.sh       # LDAP ディレクトリを戻す
-make host_check
-make up
-```
+以下では、リポジトリを `/srv/koitohan` に置きます。
 
-ファームウェアも戻します。
+1. 新しい SD カードに、Raspberry Pi Imager で Raspberry Pi OS Lite(64-bit)を書き込みます。Imager で、ユーザー、SSH、ネットワークを設定します。
+   - ホスト名は、以前と違っても構いません。証明書の `OU` と、バックアップのファイル名に入るだけです。[冗長構成](pair.ja.md)では、2台で違う名前にしておくと、ログでどちらの台かを見分けられます。
 
-冗長構成の台では、2回目の `bin/bootstrap.sh` は、「[NVMe を替えた](#nvme-を替えた)」と同じく LDAP ディレクトリを戻さずに止まり、台は `make up` のあとでもう片方の台からすべてを受け取ります。その前に、「[SD カードを替えた](#sd-カードを替えた)」のとおりに CA を互いに渡してください。もう片方の台が新しい CA を持つまで、受け取りは始まりません。待つあいだ、この台の OpenSSH は起動し直しを繰り返します(「[稼働中の Koitohan から対を作る](pair.ja.md#稼働中の-koitohan-から対を作る)」の手順 5)。
+2. 起動したら、ログインして OS を新しくし、再起動の要る設定を済ませます。
+
+   ```sh
+   sudo apt update && sudo apt full-upgrade
+   sudo sed -i '1 s/$/ cgroup_enable=memory/' /boot/firmware/cmdline.txt
+   ```
+
+   2行目は、cgroup の memory コントローラを有効にします。[SSH](ssh.ja.md) の利用者作業用コンテナのメモリの上限に要ります。
+
+   Raspberry Pi 5 に RTC の電池を載せているときは、充電を有効にします。
+
+   ```sh
+   printf '\n[all]\ndtparam=rtc_bbat_vchg=3000000\n' | sudo tee -a /boot/firmware/config.txt
+   ```
+
+   そのあと再起動します。
+
+   ```sh
+   sudo reboot
+   ```
+
+3. Docker と LVM を入れ、Docker を止めます。Docker は、[Docker の手順](https://docs.docker.com/engine/install/debian/)のとおりに apt のリポジトリを足してから入れます。
+
+   ```sh
+   sudo apt install docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin lvm2
+   sudo usermod -aG docker "$USER"
+   sudo systemctl stop docker.socket docker.service containerd.service
+   ```
+
+   Docker を止めるのは、Docker が使うディレクトリ(`/var/lib/docker` と `/var/lib/containerd`)に、手順 6 で論理ボリュームをマウントするためです。手順 7 の再起動まで止めたままにします。
+
+   `usermod` を反映するため、一度ログアウトして、ログインし直します。
+
+4. 論理ボリュームを作ります。**NVMe の中身はすべて消えます。** `lsblk` で NVMe の名前を確かめ、`DISK` に入れます。NVMe なら `/dev/nvme0n1`、USB でつないだ SSD なら `/dev/sda` のような名前です。SD カード(`/dev/mmcblk0`)を指定しないでください。
+
+   ```sh
+   lsblk
+   DISK=/dev/nvme0n1
+   sudo wipefs -a "${DISK}"
+   sudo pvcreate "${DISK}"
+   sudo vgcreate koitohan "${DISK}"
+   sudo lvcreate -L 16G  -n docker      koitohan
+   sudo lvcreate -L 16G  -n containerd  koitohan
+   sudo lvcreate -L 4G   -n varlog      koitohan
+   sudo lvcreate -L 2G   -n ldap-data   koitohan
+   sudo lvcreate -L 256M -n ldap-config koitohan
+   sudo lvcreate -L 28G  -n syslog      koitohan
+   sudo lvcreate -L 2G   -n radius      koitohan
+   sudo lvcreate -L 1G   -n tftplog     koitohan
+   sudo lvcreate -L 1G   -n configs     koitohan
+   sudo lvcreate -L 1G   -n incoming    koitohan
+   sudo lvcreate -L 4G   -n firmware    koitohan
+   sudo lvcreate -L 2G   -n backup      koitohan
+   for LV in docker containerd varlog ldap-data ldap-config syslog radius tftplog configs incoming firmware backup; do
+     sudo mkfs.ext4 -q -L "${LV}" "/dev/koitohan/${LV}"
+   done
+   ```
+
+   NVMe にパーティションがあるときは、`wipefs` の前に `sudo wipefs -a ${DISK}p*`(USB の SSD なら `${DISK}?*`)で消し、`sudo blockdev --rereadpt "${DISK}"` を実行します。
+
+5. リポジトリを clone し、アーカイブを取ったときのコミットに切り替えます。新しいコミットでは、LDAP ディレクトリの組み立て方がアーカイブのものと違う場合があります。`<アーカイブ>` は、Docker ホストの外から写したアーカイブのパスです。
+
+   ```sh
+   sudo mkdir /srv/koitohan
+   sudo chown "$USER": /srv/koitohan
+   git clone https://github.com/jolly-jive/Koitohan.git /srv/koitohan
+   cd /srv/koitohan
+   tar -x -O -z -f <アーカイブ> koitohan-backup.txt
+   git checkout <表示されたコミット>
+   ```
+
+   以降は、このディレクトリで実行します。
+
+6. 論理ボリュームをマウントします。
+
+   ```sh
+   R=$PWD
+
+   sudo mkdir -p /mnt/koitohan
+   sudo mount /dev/koitohan/varlog /mnt/koitohan \
+     && sudo rmdir /mnt/koitohan/lost+found \
+     && sudo rsync -aHAX --numeric-ids /var/log/ /mnt/koitohan/
+   sudo umount /mnt/koitohan
+
+   sudo mkdir -p /var/backups/koitohan openldap/data tftpd-hpa/tftpboot/configs tftpd-hpa/tftpboot/incoming
+
+   OPTS=noatime,nodev,nosuid,noexec,nofail,x-systemd.device-timeout=10s
+   sudo tee -a /etc/fstab > /dev/null <<EOF
+   # Koitohan on the NVMe (docs/storage.md)
+   /dev/koitohan/docker      /var/lib/docker              ext4 noatime,nofail,x-systemd.device-timeout=10s 0 2
+   /dev/koitohan/containerd  /var/lib/containerd          ext4 noatime,nofail,x-systemd.device-timeout=10s 0 2
+   /dev/koitohan/varlog      /var/log                     ext4 ${OPTS} 0 2
+   /dev/koitohan/ldap-data   ${R}/openldap/data           ext4 ${OPTS} 0 2
+   /dev/koitohan/ldap-config ${R}/openldap/config         ext4 ${OPTS} 0 2
+   /dev/koitohan/syslog      ${R}/syslog-ng/log           ext4 ${OPTS} 0 2
+   /dev/koitohan/radius      ${R}/freeradius/log          ext4 ${OPTS} 0 2
+   /dev/koitohan/tftplog     ${R}/tftpd-hpa/log           ext4 ${OPTS} 0 2
+   /dev/koitohan/configs     ${R}/tftpd-hpa/tftpboot/configs  ext4 ${OPTS} 0 2
+   /dev/koitohan/incoming    ${R}/tftpd-hpa/tftpboot/incoming ext4 ${OPTS} 0 2
+   /dev/koitohan/firmware    ${R}/tftpd-hpa/tftpboot/firmware ext4 ${OPTS} 0 2
+   /dev/koitohan/backup      /var/backups/koitohan        ext4 ${OPTS} 0 2
+   EOF
+
+   sudo mkdir -p /etc/systemd/system/docker.service.d
+   sudo tee /etc/systemd/system/docker.service.d/koitohan-mounts.conf > /dev/null <<EOF
+   [Unit]
+   RequiresMountsFor=/var/lib/docker /var/lib/containerd ${R}/openldap/data ${R}/openldap/config ${R}/syslog-ng/log ${R}/freeradius/log ${R}/tftpd-hpa/log ${R}/tftpd-hpa/tftpboot/firmware ${R}/tftpd-hpa/tftpboot/incoming
+   EOF
+   sudo mkdir -p /etc/systemd/system/containerd.service.d
+   printf '[Unit]\nRequiresMountsFor=/var/lib/containerd\n' | sudo tee /etc/systemd/system/containerd.service.d/koitohan-mounts.conf > /dev/null
+
+   sudo mkdir -p /etc/systemd/journald.conf.d
+   printf '[Journal]\nStorage=persistent\n' | sudo tee /etc/systemd/journald.conf.d/50-koitohan-persistent.conf > /dev/null
+
+   sudo systemctl daemon-reload
+   sudo mount -a
+   findmnt -rn -o TARGET,SOURCE | grep -c koitohan
+   ```
+
+   - はじめの4行は、パッケージがインストールのときに `/var/log` の中に作ったディレクトリを、新しい論理ボリュームに写します。作り直すものはありません。
+   - `mkdir` は、clone した直後のリポジトリと新しい SD カードにないマウントポイントを、root の所有で作ります。
+   - `/etc/fstab` の行で、起動のときに論理ボリュームがマウントされます。`nofail` があるので、NVMe が壊れても OS は起動します。
+   - `docker.service.d` と `containerd.service.d` の設定で、Docker と containerd は、マウントを待ってから起動します。どれかがマウントされていなければ起動しません。空のディレクトリの上でスタックが動き、OpenLDAP が空の LDAP ディレクトリを作るのを防ぎます。
+   - `journald.conf.d` の設定で、systemd のジャーナルを `/var/log`(NVMe)に残します。Raspberry Pi OS は、既定ではメモリに置きます。
+   - 最後の行が `12` なら、すべての論理ボリュームがマウントされています。
+
+   続いて、新しい論理ボリュームに、所有者とパーミッションを与えます。`mkfs.ext4` が作る `lost+found` を消し、git が追跡しているファイル(`.gitkeep`)を置き直します。OpenLDAP のディレクトリの所有者は、OpenLDAP が起動のときに整えます。
+
+   ```sh
+   for DIR in openldap/data openldap/config syslog-ng/log freeradius/log tftpd-hpa/log tftpd-hpa/tftpboot/configs tftpd-hpa/tftpboot/incoming tftpd-hpa/tftpboot/firmware /var/backups/koitohan; do
+     sudo rmdir "${DIR}/lost+found"
+   done
+   sudo touch openldap/config/.gitkeep syslog-ng/log/.gitkeep freeradius/log/.gitkeep tftpd-hpa/log/.gitkeep tftpd-hpa/tftpboot/firmware/.gitkeep
+   sudo chown "$USER": syslog-ng/log tftpd-hpa/log /var/backups/koitohan
+   sudo chmod 700 /var/backups/koitohan
+   sudo chown -R 101:101 freeradius/log
+   sudo chown 1000:10001 tftpd-hpa/tftpboot/configs tftpd-hpa/tftpboot/incoming tftpd-hpa/tftpboot/firmware
+   sudo chmod 2770 tftpd-hpa/tftpboot/configs tftpd-hpa/tftpboot/incoming tftpd-hpa/tftpboot/firmware
+   git status --short
+   ```
+
+   最後の行が何も出さなければ、リポジトリは元どおりです。
+
+7. 再起動します。起動のときにすべてがマウントされ、Docker がそれを待ってから起動することを確かめられます。Docker は空の論理ボリュームの上で起動します。
+
+   ```sh
+   sudo reboot
+   ```
+
+8. 設定を戻し、`make` で残りを作ります。アーカイブを1つだけ、`/var/backups/koitohan/bootstrap/` に写します。そこに置くことが「これを戻してよい」という意思表示になります。
+
+   ```sh
+   cd /srv/koitohan
+   mkdir -p /var/backups/koitohan/bootstrap
+   install -m 600 <アーカイブ> /var/backups/koitohan/bootstrap/
+   bin/bootstrap.sh
+   ```
+
+   `bin/bootstrap.sh` は、`State 4: neither the settings nor the LDAP directory is here (a new host?).` と表示し、`.env`、`clients.conf`、`openssh/hostkeys` を戻すと示します。ホスト名を変えたときは、`NOTE: taken on another host than this one` も出ますが、そのままで構いません。よければ `yes` と答えます。そのあと、次を実行します。
+
+   ```sh
+   make
+   sudo install -m 644 -o root -g root logrotate/koitohan /etc/logrotate.d/koitohan
+   ```
+
+   `make` は、新しい CA と証明書を作ります。2行目は、ログを切り替える logrotate の設定を置きます。
+
+9. LDAP ディレクトリを戻します。
+
+   - 1台の構成: `bin/bootstrap.sh` をもう一度実行します。`State 2: the settings are here, the LDAP directory is empty (a new NVMe?).` と表示し、アーカイブの LDAP ディレクトリを読み込むと示します。よければ `yes` と答えます。
+
+     ```sh
+     bin/bootstrap.sh
+     ```
+
+   - [冗長構成](pair.ja.md)の台: 戻しません。手順 11 の `make up` で、もう片方の台からすべてを受け取ります。その前に、CA の証明書を互いに渡し直します。`make` でこの台の CA が新しくなり、もう片方の台の CA(`openldap/peer/ca.pem`)はアーカイブに入っていないためです。`<もう片方の台>` は、そのアドレスです。
+
+     ```sh
+     scp <もう片方の台>:/srv/koitohan/CA/default-ca.pem openldap/peer/ca.pem
+     scp CA/default-ca.pem <もう片方の台>:/srv/koitohan/openldap/peer/ca.pem
+     openssl x509 -noout -fingerprint -sha256 -in CA/default-ca.pem
+     openssl x509 -noout -fingerprint -sha256 -in openldap/peer/ca.pem
+     ```
+
+     もう片方の台でも同じ2つを表示し、この台の `CA/default-ca.pem` と向こうの `openldap/peer/ca.pem`、向こうの `CA/default-ca.pem` とこの台の `openldap/peer/ca.pem` が、それぞれ同じであることを確かめます。そのあと、もう片方の台で `make down && make up` を実行して、新しい CA を読み込ませます。
+
+10. 確かめます。
+
+    ```sh
+    make host_check
+    ```
+
+    すべて `OK` か `SKIP` になるはずです。`storage`、`docker.service`、`containerd.service` の行で、データが NVMe にあり、Docker がマウントを待つことがわかります。
+
+11. スタックを起動して、確かめます。
+
+    ```sh
+    make up
+    bin/check_services.sh
+    ```
+
+    - 最初の `make up` は、イメージを取り直してビルドするので、時間がかかります。
+    - [冗長構成](pair.ja.md)の台は、もう片方の台から受け取り終わるまで使えません。終わったことは `docker compose logs -f openldap` の `received the data from the other host` でわかります。待つあいだ、OpenSSH が起動し直すことがあります。そのあと、両方の台の `bin/check_services.sh` が `OK pair: the same ... entries as the other host` を出すことを確かめます。
+
+12. ファームウェアを `tftpd-hpa/tftpboot/firmware/` に置き直します。バックアップには入っていません。
+
+13. `/var/backups/koitohan/bootstrap/` に写したアーカイブを消します。次に `bin/bootstrap.sh` を使うとき、戻してよいものと取り違えないためです。
+
+    ```sh
+    rm /var/backups/koitohan/bootstrap/*
+    ```
+
+14. 機器から RADIUS でログインできること、ユーザーが SSH でログインできることを確かめます。ホスト鍵は以前と同じなので、ユーザーの手元で警告は出ません。
+
+    手順 5 で古いコミットに切り替えたときは、`git switch main` で追っているブランチに戻り、それ以降の変更を、稼働中の Koitohan と同じ手順で反映してください。
 
 ## LDAP ディレクトリだけを復元する
 
