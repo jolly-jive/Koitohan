@@ -123,63 +123,514 @@ With the data on the NVMe ([Data on the NVMe](storage.md)), a new SD card loses 
 
 ### A new SD card
 
-1. Set up the new SD card as the old one: Raspberry Pi OS, the same host name, Docker, and the repository cloned to the same path. Check out the commit of the archive if it is older (step 1 of [Restoring onto a new host](#restoring-onto-a-new-host)).
-2. Mount the volumes again, following [Data on the NVMe](storage.md#moving-a-running-koitohan-to-the-nvme):
-   1. From step 1, run `sudo apt install lvm2` only. **Do not run the other commands of step 1: they wipe the NVMe.**
-   2. Add the lines of `/etc/fstab` of step 5.
-   3. Add the setting of step 6.
-   4. Run `sudo systemctl daemon-reload && sudo mount -a`.
-   5. Keep the journal as well ([Keep the journal](storage.md#keep-the-journal)).
-3. Put back the settings, then make the rest and start:
+This is for an SD card that has failed, or for installing the OS again. The volumes on the NVMe (the LDAP directory, the logs, the images of Docker, the firmware and the backups) are used as they are. The settings that were on the SD card (`.env`, `clients.conf` and the host keys) are put back from the newest archive on the NVMe. A change to the settings after that archive is lost.
+
+**Do not run the commands that set up the NVMe (`pvcreate`, `vgcreate`, `lvcreate`, `mkfs`): they delete what is on it.** They do not appear in these steps.
+
+These steps put the repository at `/srv/koitohan`. If it was at another path, read every `/srv/koitohan` as that path. The volumes are mounted at the paths of the repository.
+
+1. Write Raspberry Pi OS Lite (64-bit) to the new SD card with Raspberry Pi Imager. In Imager, set the user, SSH and the network.
+   - Give the user the same name as before. The first user that Imager makes gets uid 1000, which owns the files on the NVMe (the logs and the backups).
+   - The host name may differ from before. It only goes into the `OU` of the certificates and into the names of the backups. In a [pair](pair.md), different names on the two hosts tell them apart in the logs.
+
+2. Once it has started, log in, bring the OS up to date, and make the settings that need a reboot:
+
+   ```sh
+   sudo apt update && sudo apt full-upgrade
+   sudo sed -i '1 s/$/ cgroup_enable=memory/' /boot/firmware/cmdline.txt
+   ```
+
+   The second line turns on the memory controller of cgroup. The memory limit of the work container of [SSH](ssh.md) needs it.
+
+   If the Raspberry Pi 5 has a battery for its RTC, turn on its charging:
+
+   ```sh
+   printf '\n[all]\ndtparam=rtc_bbat_vchg=3000000\n' | sudo tee -a /boot/firmware/config.txt
+   ```
+
+   Then reboot:
+
+   ```sh
+   sudo reboot
+   ```
+
+3. Install Docker and LVM, and stop Docker. Add the apt repository of Docker first, as in [the steps of Docker](https://docs.docker.com/engine/install/debian/).
+
+   ```sh
+   sudo apt install docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin lvm2
+   sudo usermod -aG docker "$USER"
+   sudo systemctl stop docker.socket docker.service containerd.service
+   sudo vgchange -ay koitohan
+   sudo lvs koitohan
+   ```
+
+   Check that the last line lists the volumes as before.
+
+   **From here to the reboot of step 8, keep Docker stopped, and do not reboot the host.** `/var/lib/docker` on the NVMe still has the containers that ran with the old SD card. When Docker starts, they start too, and Docker makes empty directories owned by root in place of the files that are not there yet (the certificates, `clients.conf`). `make` of step 6 then fails. Once the settings are back and `make` has run, the old containers start as they should.
+
+   Log out and log in again, so that `usermod` takes effect.
+
+4. Clone the repository:
+
+   ```sh
+   sudo mkdir /srv/koitohan
+   sudo chown "$USER": /srv/koitohan
+   git clone https://github.com/jolly-jive/Koitohan.git /srv/koitohan
+   cd /srv/koitohan
+   ```
+
+   Run the rest in this directory.
+
+5. Mount the volumes. A new SD card and a fresh clone lack four of the mount points (`/var/backups/koitohan`, `openldap/data`, `tftpboot/configs` and `tftpboot/incoming`), so make them, owned by root.
+
+   ```sh
+   R=$PWD
+   sudo mkdir -p /var/backups/koitohan openldap/data tftpd-hpa/tftpboot/configs tftpd-hpa/tftpboot/incoming
+
+   OPTS=noatime,nodev,nosuid,noexec,nofail,x-systemd.device-timeout=10s
+   sudo tee -a /etc/fstab > /dev/null <<EOF
+   # Koitohan on the NVMe (docs/storage.md)
+   /dev/koitohan/docker      /var/lib/docker              ext4 noatime,nofail,x-systemd.device-timeout=10s 0 2
+   /dev/koitohan/containerd  /var/lib/containerd          ext4 noatime,nofail,x-systemd.device-timeout=10s 0 2
+   /dev/koitohan/varlog      /var/log                     ext4 ${OPTS} 0 2
+   /dev/koitohan/ldap-data   ${R}/openldap/data           ext4 ${OPTS} 0 2
+   /dev/koitohan/ldap-config ${R}/openldap/config         ext4 ${OPTS} 0 2
+   /dev/koitohan/syslog      ${R}/syslog-ng/log           ext4 ${OPTS} 0 2
+   /dev/koitohan/radius      ${R}/freeradius/log          ext4 ${OPTS} 0 2
+   /dev/koitohan/tftplog     ${R}/tftpd-hpa/log           ext4 ${OPTS} 0 2
+   /dev/koitohan/configs     ${R}/tftpd-hpa/tftpboot/configs  ext4 ${OPTS} 0 2
+   /dev/koitohan/incoming    ${R}/tftpd-hpa/tftpboot/incoming ext4 ${OPTS} 0 2
+   /dev/koitohan/firmware    ${R}/tftpd-hpa/tftpboot/firmware ext4 ${OPTS} 0 2
+   /dev/koitohan/backup      /var/backups/koitohan        ext4 ${OPTS} 0 2
+   EOF
+
+   sudo mkdir -p /etc/systemd/system/docker.service.d
+   sudo tee /etc/systemd/system/docker.service.d/koitohan-mounts.conf > /dev/null <<EOF
+   [Unit]
+   RequiresMountsFor=/var/lib/docker /var/lib/containerd ${R}/openldap/data ${R}/openldap/config ${R}/syslog-ng/log ${R}/freeradius/log ${R}/tftpd-hpa/log ${R}/tftpd-hpa/tftpboot/firmware ${R}/tftpd-hpa/tftpboot/incoming
+   EOF
+   sudo mkdir -p /etc/systemd/system/containerd.service.d
+   printf '[Unit]\nRequiresMountsFor=/var/lib/containerd\n' | sudo tee /etc/systemd/system/containerd.service.d/koitohan-mounts.conf > /dev/null
+
+   sudo mkdir -p /etc/systemd/journald.conf.d
+   printf '[Journal]\nStorage=persistent\n' | sudo tee /etc/systemd/journald.conf.d/50-koitohan-persistent.conf > /dev/null
+
+   sudo systemctl daemon-reload
+   sudo mount -a
+   findmnt -rn -o TARGET,SOURCE | grep -c koitohan
+   ```
+
+   - The lines of `/etc/fstab` mount the volumes at boot. With `nofail`, the OS still boots when the NVMe has failed.
+   - The settings in `docker.service.d` and `containerd.service.d` make Docker and containerd wait for the mounts, and not start when one is missing. This keeps the stack from running on empty directories, where OpenLDAP would make an empty LDAP directory.
+   - The setting in `journald.conf.d` keeps the journal of systemd in `/var/log`, on the NVMe. Raspberry Pi OS keeps it in memory by default.
+   - When the last line shows `12`, every volume is mounted.
+
+6. Put back the settings, and make the rest with `make`:
 
    ```sh
    bin/bootstrap.sh
-   make
-   make host_check
-   make up
    ```
 
-   Do the steps with `sudo` that `make host_check` points to, such as the logrotate config.
+   `bin/bootstrap.sh` shows `State 3: the LDAP directory is here, the settings are not (a new SD card?).`, and that it puts back `.env`, `clients.conf` and `openssh/hostkeys` from the newest archive in `/var/backups/koitohan`.
 
-`make` makes a new CA. In a [pair](pair.md), put `CA/default-ca.pem` of this host into `openldap/peer/ca.pem` of the other host, and the CA of the other host into `openldap/peer/ca.pem` here, then `make down && make up` on both. Until then the two hosts do not replicate. `bin/bootstrap.sh` reminds you of this.
+   - With another host name, it shows `NOTE: taken on another host than this one`. That is fine.
+   - When it shows `NOTE: this repository is at another commit`, move to the commit of the archive: answer `no` to stop, run `git checkout <the commit shown>`, and run `bin/bootstrap.sh` again.
+   - When it stops at old containers or at directories owned by root, Docker has started. Remove them with the commands it shows, and run it again.
+
+   If all is well, answer `yes`. Then run:
+
+   ```sh
+   make
+   sudo install -m 644 -o root -g root logrotate/koitohan /etc/logrotate.d/koitohan
+   ```
+
+   `make` makes a new CA and new certificates. The second line puts the configuration of logrotate, which turns over the logs, in place. It was on the SD card, and is gone.
+
+7. On a host of a [pair](pair.md), give the CAs to each other again before starting: `make` has made a new CA here, and the CA of the other host (`openldap/peer/ca.pem`) is not in the archive. `<other host>` is the address of the other host.
+
+   ```sh
+   scp <other host>:/srv/koitohan/CA/default-ca.pem openldap/peer/ca.pem
+   scp CA/default-ca.pem <other host>:/srv/koitohan/openldap/peer/ca.pem
+   openssl x509 -noout -fingerprint -sha256 -in CA/default-ca.pem
+   openssl x509 -noout -fingerprint -sha256 -in openldap/peer/ca.pem
+   ```
+
+   Show the same two on the other host, and check that `CA/default-ca.pem` here is the same as `openldap/peer/ca.pem` there, and `CA/default-ca.pem` there the same as `openldap/peer/ca.pem` here.
+
+   On a single host, skip this step.
+
+8. Reboot. This shows that everything is mounted at boot, and that Docker waits for it before it starts.
+
+   ```sh
+   sudo reboot
+   ```
+
+9. Check, and start the stack:
+
+   ```sh
+   cd /srv/koitohan
+   make host_check
+   make up
+   bin/check_services.sh
+   ```
+
+   - `make host_check` should show only `OK` and `SKIP`. The lines of `storage`, `docker.service` and `containerd.service` show that the data is on the NVMe, and that Docker waits for the mounts.
+   - On a host of a [pair](pair.md), run `make down && make up` on the other host, so that it reads the new CA. Then check that `bin/check_services.sh` shows `OK pair: the same ... entries as the other host` on both hosts.
+
+10. Check that the devices can log in over RADIUS, and that their logs arrive in `syslog-ng/log/Hosts/`. When a user logs in over SSH, there is no warning: the host keys are the same as before.
+
+Keep the old SD card until you are sure. Putting it back in brings back the state before.
 
 ### A new NVMe
 
-1. Make the volumes and mount them, as in [A new NVMe](storage.md#when-the-nvme-is-not-mounted).
-2. Copy an archive from off the host, then put back the LDAP directory and start:
+This is for an NVMe that has failed and has been replaced with a new one. The OS and the settings on the SD card (`.env`, `clients.conf`, the host keys, the lines of `/etc/fstab` and the settings of Docker) are used as they are. The LDAP directory that was on the NVMe is put back from an archive off the host. The logs, the images of Docker, the firmware and the backups on the NVMe are lost.
+
+- A host of a [pair](pair.md) does not take the LDAP directory from an archive: it receives everything from the other host. It needs no archive.
+- The first `make up` downloads and builds the images of Docker again. It needs the Internet (the item on the images above).
+
+These steps take the repository to be at `/srv/koitohan`. Run the commands in that directory, as the user who runs the stack.
+
+1. Fit the new NVMe, and start the host. The volumes are not mounted, so Docker does not start: it is set up that way. Stop it to be sure:
 
    ```sh
-   mkdir -p /var/backups/koitohan/bootstrap
-   install -m 600 <archive> /var/backups/koitohan/bootstrap/
-   bin/bootstrap.sh
-   make up
+   cd /srv/koitohan
+   sudo systemctl stop docker.socket docker.service containerd.service
    ```
 
-3. Put the firmware back into `tftpd-hpa/tftpboot/firmware/`.
+2. Make the volumes. **This deletes everything on the new NVMe.** Find the name of the new NVMe with `lsblk`, and put it in `DISK`: `/dev/nvme0n1` for an NVMe, or a name like `/dev/sda` for an SSD on USB. Do not give the SD card (`/dev/mmcblk0`).
 
-In a pair, the host does not take the LDAP directory from a backup: `bin/bootstrap.sh` stops and tells you to run `make up`, and the host receives everything from the other one. If both hosts have lost it, restore one of them with `bin/restore_ldap.sh` ([Restoring a pair](#restoring-a-pair)).
+   ```sh
+   lsblk
+   DISK=/dev/nvme0n1
+   sudo wipefs -a "${DISK}"
+   sudo pvcreate "${DISK}"
+   sudo vgcreate koitohan "${DISK}"
+   sudo lvcreate -L 16G  -n docker      koitohan
+   sudo lvcreate -L 16G  -n containerd  koitohan
+   sudo lvcreate -L 4G   -n varlog      koitohan
+   sudo lvcreate -L 2G   -n ldap-data   koitohan
+   sudo lvcreate -L 256M -n ldap-config koitohan
+   sudo lvcreate -L 28G  -n syslog      koitohan
+   sudo lvcreate -L 2G   -n radius      koitohan
+   sudo lvcreate -L 1G   -n tftplog     koitohan
+   sudo lvcreate -L 1G   -n configs     koitohan
+   sudo lvcreate -L 1G   -n incoming    koitohan
+   sudo lvcreate -L 4G   -n firmware    koitohan
+   sudo lvcreate -L 2G   -n backup      koitohan
+   for LV in docker containerd varlog ldap-data ldap-config syslog radius tftplog configs incoming firmware backup; do
+     sudo mkfs.ext4 -q -L "${LV}" "/dev/koitohan/${LV}"
+   done
+   ```
+
+   If the new NVMe has partitions, delete them before `wipefs` with `sudo wipefs -a ${DISK}p*` (`${DISK}?*` for an SSD on USB), and run `sudo blockdev --rereadpt "${DISK}"`.
+
+3. Copy the present `/var/log` to the new volume `varlog`. While the NVMe is missing, `/var/log` is the directory on the SD card, and the host writes there. The directories that the packages made when they were installed are there too.
+
+   ```sh
+   sudo mkdir -p /mnt/koitohan
+   sudo mount /dev/koitohan/varlog /mnt/koitohan \
+     && sudo rmdir /mnt/koitohan/lost+found \
+     && sudo rsync -aHAX --numeric-ids /var/log/ /mnt/koitohan/
+   sudo umount /mnt/koitohan
+   ```
+
+4. Mount the volumes. The lines of `/etc/fstab` and the settings of Docker are still on the SD card, so mounting is all there is to do:
+
+   ```sh
+   sudo mount -a
+   findmnt -rn -o TARGET,SOURCE | grep -c koitohan
+   ```
+
+   When the last line shows `12`, every volume is mounted.
+
+5. Give the new volumes their owners and modes. This deletes the `lost+found` that `mkfs.ext4` makes, and puts back the files that git tracks (`.gitkeep`). OpenLDAP gives its directories their owner when it starts.
+
+   ```sh
+   for DIR in openldap/data openldap/config syslog-ng/log freeradius/log tftpd-hpa/log tftpd-hpa/tftpboot/configs tftpd-hpa/tftpboot/incoming tftpd-hpa/tftpboot/firmware /var/backups/koitohan; do
+     sudo rmdir "${DIR}/lost+found"
+   done
+   sudo touch openldap/config/.gitkeep syslog-ng/log/.gitkeep freeradius/log/.gitkeep tftpd-hpa/log/.gitkeep tftpd-hpa/tftpboot/firmware/.gitkeep
+   sudo chown "$USER": syslog-ng/log tftpd-hpa/log /var/backups/koitohan
+   sudo chmod 700 /var/backups/koitohan
+   sudo chown -R 101:101 freeradius/log
+   sudo chown 1000:10001 tftpd-hpa/tftpboot/configs tftpd-hpa/tftpboot/incoming tftpd-hpa/tftpboot/firmware
+   sudo chmod 2770 tftpd-hpa/tftpboot/configs tftpd-hpa/tftpboot/incoming tftpd-hpa/tftpboot/firmware
+   git status --short
+   ```
+
+   When the last line shows nothing, the repository is as it was.
+
+6. Reboot. This shows that everything is mounted at boot, and that Docker waits for it before it starts. Docker starts on empty volumes.
+
+   ```sh
+   sudo reboot
+   ```
+
+7. Put back the LDAP directory.
+
+   - On a single host: copy one archive from off the host into `/var/backups/koitohan/bootstrap/`, as the only file there. Putting it there is what says that it may be restored.
+
+     ```sh
+     cd /srv/koitohan
+     mkdir -p /var/backups/koitohan/bootstrap
+     install -m 600 <archive> /var/backups/koitohan/bootstrap/
+     bin/bootstrap.sh
+     ```
+
+     `bin/bootstrap.sh` shows `State 2: the settings are here, the LDAP directory is empty (a new NVMe?).`, and that it loads the LDAP directory of the archive. If all is well, answer `yes`.
+
+   - On a host of a [pair](pair.md): use no archive. At `make up` in the next step, the host receives everything from the other host.
+
+8. Start the stack, and check:
+
+   ```sh
+   cd /srv/koitohan
+   make host_check
+   make up
+   bin/check_services.sh
+   ```
+
+   - `make host_check` should show only `OK` and `SKIP`.
+   - The first `make up` takes a while: it downloads and builds the images again.
+   - A host of a [pair](pair.md) is not ready until it has received everything from the other host. `received the data from the other host` in `docker compose logs -f openldap` shows that it has. Meanwhile, OpenSSH may restart. Then check that `bin/check_services.sh` shows `OK pair: the same ... entries as the other host` on both hosts.
+
+9. Put the firmware back into `tftpd-hpa/tftpboot/firmware/`. It is not in the backups.
+
+10. Delete the archive you copied into `/var/backups/koitohan/bootstrap/`, so that it is not taken for one to restore the next time you use `bin/bootstrap.sh`:
+
+    ```sh
+    rm /var/backups/koitohan/bootstrap/*
+    ```
+
+11. Check that the devices can log in over RADIUS, and that their logs arrive in `syslog-ng/log/Hosts/`.
 
 ### A new host, or both replaced
 
-1. Set up the host as in step 1 of [A new SD card](#a-new-sd-card).
-2. Make the volumes and mount them as in [A new NVMe](storage.md#when-the-nvme-is-not-mounted).
-3. Add the lines of `/etc/fstab` of step 5 and the setting of step 6 of the move as well.
+This is for when both the SD card and the NVMe are lost, or for building Koitohan again on a new Raspberry Pi. The settings (`.env`, `clients.conf` and the host keys) and the LDAP directory are put back from an archive off the host. The logs, the images of Docker and the firmware are lost.
 
-Then run:
+- A host of a [pair](pair.md) does not take the LDAP directory from the archive: it receives everything from the other host. It does take the settings from the archive.
+- The first `make up` downloads and builds the images of Docker again. It needs the Internet (the item on the images in the list above).
 
-```sh
-mkdir -p /var/backups/koitohan/bootstrap
-install -m 600 <archive> /var/backups/koitohan/bootstrap/
-bin/bootstrap.sh       # puts back the settings
-make
-bin/bootstrap.sh       # puts back the LDAP directory
-make host_check
-make up
-```
+These steps put the repository at `/srv/koitohan`.
 
-Put the firmware back as well.
+1. Write Raspberry Pi OS Lite (64-bit) to a new SD card with Raspberry Pi Imager. In Imager, set the user, SSH and the network.
+   - The host name may differ from before. It only goes into the `OU` of the certificates and into the names of the backups. In a [pair](pair.md), different names on the two hosts tell them apart in the logs.
 
-In a pair, the second `bin/bootstrap.sh` does not put back the LDAP directory, as in [A new NVMe](#a-new-nvme): it stops, and the host receives everything from the other one at `make up`. Give the CAs to each other first, as for [A new SD card](#a-new-sd-card): the host receives nothing until the other host has its new CA. While it waits, its OpenSSH restarts again and again (step 5 of [Making a pair](pair.md#making-a-pair-from-a-running-koitohan)).
+2. Once it has started, log in, bring the OS up to date, and make the settings that need a reboot:
+
+   ```sh
+   sudo apt update && sudo apt full-upgrade
+   sudo sed -i '1 s/$/ cgroup_enable=memory/' /boot/firmware/cmdline.txt
+   ```
+
+   The second line turns on the memory controller of cgroup. The memory limit of the work container of [SSH](ssh.md) needs it.
+
+   If the Raspberry Pi 5 has a battery for its RTC, turn on its charging:
+
+   ```sh
+   printf '\n[all]\ndtparam=rtc_bbat_vchg=3000000\n' | sudo tee -a /boot/firmware/config.txt
+   ```
+
+   Then reboot:
+
+   ```sh
+   sudo reboot
+   ```
+
+3. Install Docker and LVM, and stop Docker. Add the apt repository of Docker first, as in [the steps of Docker](https://docs.docker.com/engine/install/debian/).
+
+   ```sh
+   sudo apt install docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin lvm2
+   sudo usermod -aG docker "$USER"
+   sudo systemctl stop docker.socket docker.service containerd.service
+   ```
+
+   Docker is stopped because step 6 mounts volumes on the directories it uses (`/var/lib/docker` and `/var/lib/containerd`). Keep it stopped until the reboot of step 7.
+
+   Log out and log in again, so that `usermod` takes effect.
+
+4. Make the volumes. **This deletes everything on the NVMe.** Find the name of the NVMe with `lsblk`, and put it in `DISK`: `/dev/nvme0n1` for an NVMe, or a name like `/dev/sda` for an SSD on USB. Do not give the SD card (`/dev/mmcblk0`).
+
+   ```sh
+   lsblk
+   DISK=/dev/nvme0n1
+   sudo wipefs -a "${DISK}"
+   sudo pvcreate "${DISK}"
+   sudo vgcreate koitohan "${DISK}"
+   sudo lvcreate -L 16G  -n docker      koitohan
+   sudo lvcreate -L 16G  -n containerd  koitohan
+   sudo lvcreate -L 4G   -n varlog      koitohan
+   sudo lvcreate -L 2G   -n ldap-data   koitohan
+   sudo lvcreate -L 256M -n ldap-config koitohan
+   sudo lvcreate -L 28G  -n syslog      koitohan
+   sudo lvcreate -L 2G   -n radius      koitohan
+   sudo lvcreate -L 1G   -n tftplog     koitohan
+   sudo lvcreate -L 1G   -n configs     koitohan
+   sudo lvcreate -L 1G   -n incoming    koitohan
+   sudo lvcreate -L 4G   -n firmware    koitohan
+   sudo lvcreate -L 2G   -n backup      koitohan
+   for LV in docker containerd varlog ldap-data ldap-config syslog radius tftplog configs incoming firmware backup; do
+     sudo mkfs.ext4 -q -L "${LV}" "/dev/koitohan/${LV}"
+   done
+   ```
+
+   If the NVMe has partitions, delete them before `wipefs` with `sudo wipefs -a ${DISK}p*` (`${DISK}?*` for an SSD on USB), and run `sudo blockdev --rereadpt "${DISK}"`.
+
+5. Clone the repository, and move to the commit at which the archive was taken. A newer commit may build the LDAP directory differently from the archive. `<archive>` is the path of the archive you copied from off the host.
+
+   ```sh
+   sudo mkdir /srv/koitohan
+   sudo chown "$USER": /srv/koitohan
+   git clone https://github.com/jolly-jive/Koitohan.git /srv/koitohan
+   cd /srv/koitohan
+   tar -x -O -z -f <archive> koitohan-backup.txt
+   git checkout <the commit shown>
+   ```
+
+   Run the rest in this directory.
+
+6. Mount the volumes:
+
+   ```sh
+   R=$PWD
+
+   sudo mkdir -p /mnt/koitohan
+   sudo mount /dev/koitohan/varlog /mnt/koitohan \
+     && sudo rmdir /mnt/koitohan/lost+found \
+     && sudo rsync -aHAX --numeric-ids /var/log/ /mnt/koitohan/
+   sudo umount /mnt/koitohan
+
+   sudo mkdir -p /var/backups/koitohan openldap/data tftpd-hpa/tftpboot/configs tftpd-hpa/tftpboot/incoming
+
+   OPTS=noatime,nodev,nosuid,noexec,nofail,x-systemd.device-timeout=10s
+   sudo tee -a /etc/fstab > /dev/null <<EOF
+   # Koitohan on the NVMe (docs/storage.md)
+   /dev/koitohan/docker      /var/lib/docker              ext4 noatime,nofail,x-systemd.device-timeout=10s 0 2
+   /dev/koitohan/containerd  /var/lib/containerd          ext4 noatime,nofail,x-systemd.device-timeout=10s 0 2
+   /dev/koitohan/varlog      /var/log                     ext4 ${OPTS} 0 2
+   /dev/koitohan/ldap-data   ${R}/openldap/data           ext4 ${OPTS} 0 2
+   /dev/koitohan/ldap-config ${R}/openldap/config         ext4 ${OPTS} 0 2
+   /dev/koitohan/syslog      ${R}/syslog-ng/log           ext4 ${OPTS} 0 2
+   /dev/koitohan/radius      ${R}/freeradius/log          ext4 ${OPTS} 0 2
+   /dev/koitohan/tftplog     ${R}/tftpd-hpa/log           ext4 ${OPTS} 0 2
+   /dev/koitohan/configs     ${R}/tftpd-hpa/tftpboot/configs  ext4 ${OPTS} 0 2
+   /dev/koitohan/incoming    ${R}/tftpd-hpa/tftpboot/incoming ext4 ${OPTS} 0 2
+   /dev/koitohan/firmware    ${R}/tftpd-hpa/tftpboot/firmware ext4 ${OPTS} 0 2
+   /dev/koitohan/backup      /var/backups/koitohan        ext4 ${OPTS} 0 2
+   EOF
+
+   sudo mkdir -p /etc/systemd/system/docker.service.d
+   sudo tee /etc/systemd/system/docker.service.d/koitohan-mounts.conf > /dev/null <<EOF
+   [Unit]
+   RequiresMountsFor=/var/lib/docker /var/lib/containerd ${R}/openldap/data ${R}/openldap/config ${R}/syslog-ng/log ${R}/freeradius/log ${R}/tftpd-hpa/log ${R}/tftpd-hpa/tftpboot/firmware ${R}/tftpd-hpa/tftpboot/incoming
+   EOF
+   sudo mkdir -p /etc/systemd/system/containerd.service.d
+   printf '[Unit]\nRequiresMountsFor=/var/lib/containerd\n' | sudo tee /etc/systemd/system/containerd.service.d/koitohan-mounts.conf > /dev/null
+
+   sudo mkdir -p /etc/systemd/journald.conf.d
+   printf '[Journal]\nStorage=persistent\n' | sudo tee /etc/systemd/journald.conf.d/50-koitohan-persistent.conf > /dev/null
+
+   sudo systemctl daemon-reload
+   sudo mount -a
+   findmnt -rn -o TARGET,SOURCE | grep -c koitohan
+   ```
+
+   - The first four lines copy the directories that the packages made in `/var/log` when they were installed to the new volume. Nothing makes them again.
+   - `mkdir` makes the mount points that a fresh clone and a new SD card lack, owned by root.
+   - The lines of `/etc/fstab` mount the volumes at boot. With `nofail`, the OS still boots when the NVMe has failed.
+   - The settings in `docker.service.d` and `containerd.service.d` make Docker and containerd wait for the mounts, and not start when one is missing. This keeps the stack from running on empty directories, where OpenLDAP would make an empty LDAP directory.
+   - The setting in `journald.conf.d` keeps the journal of systemd in `/var/log`, on the NVMe. Raspberry Pi OS keeps it in memory by default.
+   - When the last line shows `12`, every volume is mounted.
+
+   Then give the volumes their owners and modes. This deletes the `lost+found` that `mkfs.ext4` makes, and puts back the files that git tracks (`.gitkeep`). OpenLDAP gives its directories their owner when it starts.
+
+   ```sh
+   for DIR in openldap/data openldap/config syslog-ng/log freeradius/log tftpd-hpa/log tftpd-hpa/tftpboot/configs tftpd-hpa/tftpboot/incoming tftpd-hpa/tftpboot/firmware /var/backups/koitohan; do
+     sudo rmdir "${DIR}/lost+found"
+   done
+   sudo touch openldap/config/.gitkeep syslog-ng/log/.gitkeep freeradius/log/.gitkeep tftpd-hpa/log/.gitkeep tftpd-hpa/tftpboot/firmware/.gitkeep
+   sudo chown "$USER": syslog-ng/log tftpd-hpa/log /var/backups/koitohan
+   sudo chmod 700 /var/backups/koitohan
+   sudo chown -R 101:101 freeradius/log
+   sudo chown 1000:10001 tftpd-hpa/tftpboot/configs tftpd-hpa/tftpboot/incoming tftpd-hpa/tftpboot/firmware
+   sudo chmod 2770 tftpd-hpa/tftpboot/configs tftpd-hpa/tftpboot/incoming tftpd-hpa/tftpboot/firmware
+   git status --short
+   ```
+
+   When the last line shows nothing, the repository is as it was.
+
+7. Reboot. This shows that everything is mounted at boot, and that Docker waits for it before it starts. Docker starts on empty volumes.
+
+   ```sh
+   sudo reboot
+   ```
+
+8. Put back the settings, and make the rest with `make`. Copy one archive into `/var/backups/koitohan/bootstrap/`, as the only file there. Putting it there is what says that it may be restored.
+
+   ```sh
+   cd /srv/koitohan
+   mkdir -p /var/backups/koitohan/bootstrap
+   install -m 600 <archive> /var/backups/koitohan/bootstrap/
+   bin/bootstrap.sh
+   ```
+
+   `bin/bootstrap.sh` shows `State 4: neither the settings nor the LDAP directory is here (a new host?).`, and that it puts back `.env`, `clients.conf` and `openssh/hostkeys`. With another host name, it also shows `NOTE: taken on another host than this one`, which is fine. If all is well, answer `yes`. Then run:
+
+   ```sh
+   make
+   sudo install -m 644 -o root -g root logrotate/koitohan /etc/logrotate.d/koitohan
+   ```
+
+   `make` makes a new CA and new certificates. The second line puts the configuration of logrotate, which turns over the logs, in place.
+
+9. Put back the LDAP directory.
+
+   - On a single host: run `bin/bootstrap.sh` again. It shows `State 2: the settings are here, the LDAP directory is empty (a new NVMe?).`, and that it loads the LDAP directory of the archive. If all is well, answer `yes`.
+
+     ```sh
+     bin/bootstrap.sh
+     ```
+
+   - On a host of a [pair](pair.md): do not put it back. At `make up` in step 11, the host receives everything from the other host. Before that, give the CAs to each other again: `make` has made a new CA here, and the CA of the other host (`openldap/peer/ca.pem`) is not in the archive. `<other host>` is the address of the other host.
+
+     ```sh
+     scp <other host>:/srv/koitohan/CA/default-ca.pem openldap/peer/ca.pem
+     scp CA/default-ca.pem <other host>:/srv/koitohan/openldap/peer/ca.pem
+     openssl x509 -noout -fingerprint -sha256 -in CA/default-ca.pem
+     openssl x509 -noout -fingerprint -sha256 -in openldap/peer/ca.pem
+     ```
+
+     Show the same two on the other host, and check that `CA/default-ca.pem` here is the same as `openldap/peer/ca.pem` there, and `CA/default-ca.pem` there the same as `openldap/peer/ca.pem` here. Then run `make down && make up` on the other host, so that it reads the new CA.
+
+10. Check:
+
+    ```sh
+    make host_check
+    ```
+
+    It should show only `OK` and `SKIP`. The lines of `storage`, `docker.service` and `containerd.service` show that the data is on the NVMe, and that Docker waits for the mounts.
+
+11. Start the stack, and check:
+
+    ```sh
+    make up
+    bin/check_services.sh
+    ```
+
+    - The first `make up` takes a while: it downloads and builds the images again.
+    - A host of a [pair](pair.md) is not ready until it has received everything from the other host. `received the data from the other host` in `docker compose logs -f openldap` shows that it has. Meanwhile, OpenSSH may restart. Then check that `bin/check_services.sh` shows `OK pair: the same ... entries as the other host` on both hosts.
+
+12. Put the firmware back into `tftpd-hpa/tftpboot/firmware/`. It is not in the backups.
+
+13. Delete the archive you copied into `/var/backups/koitohan/bootstrap/`, so that it is not taken for one to restore the next time you use `bin/bootstrap.sh`:
+
+    ```sh
+    rm /var/backups/koitohan/bootstrap/*
+    ```
+
+14. Check that the devices can log in over RADIUS, and that the users can log in over SSH. There is no warning on the users' side: the host keys are the same as before.
+
+    If step 5 moved to an older commit, go back to the branch you follow with `git switch main`, and bring in the later changes as for a running Koitohan.
 
 ## Restoring the LDAP directory only
 
