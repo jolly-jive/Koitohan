@@ -129,6 +129,8 @@ SD カードが壊れたときや、OS を入れ直すときの手順です。NV
 
 以下では、リポジトリを `/srv/koitohan` に置きます。以前と違うパスに置いていたときは、`/srv/koitohan` をすべて以前のパスに読み替えてください。論理ボリュームは、リポジトリのパスにマウントします。
 
+[冗長構成](pair.ja.md)の台なら、もう片方の台とファイルをコピーし合えるようにしておきます。途中で、CA の証明書を互いに渡します。たとえば scp を使うのであれば、この台からもう片方の台へ SSH でログインできる必要があります。以前の SD カードにあった SSH の鍵は、新しい SD カードにはありません。
+
 1. 新しい SD カードに、Raspberry Pi Imager で Raspberry Pi OS Lite(64-bit)を書き込みます。Imager で、ユーザー、SSH、ネットワークを設定します。
    - ユーザーは、以前と同じ名前にします。Imager で作る最初のユーザーは uid 1000 になり、NVMe の上のファイル(ログやバックアップ)の所有者と合います。
    - ホスト名は、以前と違っても構いません。証明書の `OU` と、バックアップのファイル名に入るだけです。[冗長構成](pair.ja.md)では、2台で違う名前にしておくと、ログでどちらの台かを見分けられます。
@@ -154,10 +156,10 @@ SD カードが壊れたときや、OS を入れ直すときの手順です。NV
    sudo reboot
    ```
 
-3. Docker と LVM を入れ、Docker を止めます。Docker は、[Docker の手順](https://docs.docker.com/engine/install/debian/)のとおりに apt のリポジトリを足してから入れます。
+3. Docker と LVM を入れ、Docker を止めます。まず、[Docker の手順](https://docs.docker.com/engine/install/debian/)のとおりに、apt のリポジトリを足して Docker を入れます。最後の `sudo docker run hello-world` は、実行しても構いません。それが終わったら、次に進みます。
 
    ```sh
-   sudo apt install docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin lvm2
+   sudo apt install lvm2
    sudo usermod -aG docker "$USER"
    sudo systemctl stop docker.socket docker.service containerd.service
    sudo vgchange -ay koitohan
@@ -168,7 +170,11 @@ SD カードが壊れたときや、OS を入れ直すときの手順です。NV
 
    **ここから手順 8 の再起動まで、Docker を止めたままにし、ホストを再起動しないでください。** NVMe の `/var/lib/docker` には、古い SD カードで動いていたコンテナが残っています。Docker が起動すると、それらも起動し、まだないファイル(証明書や `clients.conf`)の代わりに、root 所有の空のディレクトリを作ります。そうなると、手順 6 の `make` が失敗します。設定を戻して `make` を実行すれば、古いコンテナも正しく起動します。
 
-   `usermod` を反映するため、一度ログアウトして、ログインし直します。
+   `usermod` を反映するため、一度ログアウトして、ログインし直します。tmux や screen を使っているときは、それも終わらせてからログアウトします(tmux なら `tmux kill-server`)。残しておくと、その中のシェルは `docker` グループに入らないままです。ログインし直したら、次が `docker` を含む行を表示することを確かめます。
+
+   ```sh
+   id -nG | grep -w docker
+   ```
 
 4. リポジトリを clone します。
 
@@ -234,17 +240,20 @@ SD カードが壊れたときや、OS を入れ直すときの手順です。NV
    `bin/bootstrap.sh` は、`State 3: the LDAP directory is here, the settings are not (a new SD card?).` と表示し、`/var/backups/koitohan` のいちばん新しいアーカイブから、`.env`、`clients.conf`、`openssh/hostkeys` を戻すと示します。
 
    - ホスト名を変えたときは、`NOTE: taken on another host than this one` が出ます。そのままで構いません。
-   - `NOTE: this repository is at another commit` が出たら、アーカイブを取ったときのコミットに合わせます。`no` と答えて止め、`git checkout <表示されたコミット>` を実行してから、`bin/bootstrap.sh` をやり直します。
+   - `NOTE: this repository is at another commit` が出たら、アーカイブを取ったときのコミットに合わせます。`no` と答えて止め、`git checkout <アーカイブのコミット>` を実行してから、`bin/bootstrap.sh` をやり直します。`<アーカイブのコミット>` は、`taken` で始まる行の `at commit` のあとにあるものです。`NOTE` の行の括弧の中は、いまのリポジトリのコミットなので、使いません。
    - 古いコンテナや root 所有のディレクトリのことで止まったら、Docker が起動してしまっています。表示されたコマンドで片付けてから、やり直します。
 
    よければ `yes` と答えます。そのあと、次を実行します。
 
    ```sh
    make
-   sudo install -m 644 -o root -g root logrotate/koitohan /etc/logrotate.d/koitohan
    ```
 
-   `make` は、新しい CA と証明書を作ります。2行目は、ログを切り替える logrotate の設定を置きます。SD カードの上にあったので、失われています。
+   `make` は、新しい CA と証明書を作ります。終わったら、ログを切り替える logrotate の設定を置きます。SD カードの上にあったので、失われています。
+
+   ```sh
+   sudo install -m 644 -o root -g root logrotate/koitohan /etc/logrotate.d/koitohan
+   ```
 
 7. [冗長構成](pair.ja.md)の台なら、起動する前に、CA の証明書を互いに渡し直します。`make` でこの台の CA が新しくなり、もう片方の台の CA(`openldap/peer/ca.pem`)はアーカイブに入っていないためです。`<もう片方の台>` は、そのアドレスです。
 
@@ -275,9 +284,12 @@ SD カードが壊れたときや、OS を入れ直すときの手順です。NV
    ```
 
    - `make host_check` は、すべて `OK` か `SKIP` になるはずです。`storage`、`docker.service`、`containerd.service` の行で、データが NVMe にあり、Docker がマウントを待つことがわかります。
-   - [冗長構成](pair.ja.md)の台なら、もう片方の台で `make down && make up` を実行して、新しい CA を読み込ませます。そのあと、両方の台の `bin/check_services.sh` が `OK pair: the same ... entries as the other host` を出すことを確かめます。
+   - 以前のコンテナが NVMe に残っていて、再起動のときに Docker と一緒に起動しています。そのため、`make up` は `Running` とだけ表示することがあります。そのままで構いません。
+   - [冗長構成](pair.ja.md)の台なら、この時点の `bin/check_services.sh` は `WARN pair: cannot read the other host` を出します。もう片方の台が、まだ新しい CA を読み込んでいないためです。もう片方の台で `make down && make up` を実行して、読み込ませます。そのあと、両方の台の `bin/check_services.sh` が `OK pair: the same ... entries as the other host` を出すことを確かめます。
 
 10. 機器から RADIUS でログインできること、機器のログが `syslog-ng/log/Hosts/` に届くことを確かめます。ユーザーが SSH でログインしても、ホスト鍵は以前と同じなので、警告は出ません。
+
+    手順 6 で古いコミットに切り替えたときは、`git switch main` で追っているブランチに戻り、それ以降の変更を、稼働中の Koitohan と同じ手順で反映してください。
 
 古い SD カードは、問題がないと確信できるまで取っておきます。挿し直せば、以前の状態に戻せます。
 
@@ -413,6 +425,8 @@ SD カードと NVMe の両方を失ったとき、または新しい Raspberry 
 
 以下では、リポジトリを `/srv/koitohan` に置きます。
 
+[冗長構成](pair.ja.md)の台なら、もう片方の台とファイルをコピーし合えるようにしておきます。途中で、CA の証明書を互いに渡します。たとえば scp を使うのであれば、この台からもう片方の台へ SSH でログインできる必要があります。以前の SD カードにあった SSH の鍵は、新しい SD カードにはありません。
+
 1. 新しい SD カードに、Raspberry Pi Imager で Raspberry Pi OS Lite(64-bit)を書き込みます。Imager で、ユーザー、SSH、ネットワークを設定します。
    - ホスト名は、以前と違っても構いません。証明書の `OU` と、バックアップのファイル名に入るだけです。[冗長構成](pair.ja.md)では、2台で違う名前にしておくと、ログでどちらの台かを見分けられます。
 
@@ -437,17 +451,21 @@ SD カードと NVMe の両方を失ったとき、または新しい Raspberry 
    sudo reboot
    ```
 
-3. Docker と LVM を入れ、Docker を止めます。Docker は、[Docker の手順](https://docs.docker.com/engine/install/debian/)のとおりに apt のリポジトリを足してから入れます。
+3. Docker と LVM を入れ、Docker を止めます。まず、[Docker の手順](https://docs.docker.com/engine/install/debian/)のとおりに、apt のリポジトリを足して Docker を入れます。最後の `sudo docker run hello-world` は、実行しても構いません。それが終わったら、次に進みます。
 
    ```sh
-   sudo apt install docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin lvm2
+   sudo apt install lvm2
    sudo usermod -aG docker "$USER"
    sudo systemctl stop docker.socket docker.service containerd.service
    ```
 
    Docker を止めるのは、Docker が使うディレクトリ(`/var/lib/docker` と `/var/lib/containerd`)に、手順 6 で論理ボリュームをマウントするためです。手順 7 の再起動まで止めたままにします。
 
-   `usermod` を反映するため、一度ログアウトして、ログインし直します。
+   `usermod` を反映するため、一度ログアウトして、ログインし直します。tmux や screen を使っているときは、それも終わらせてからログアウトします(tmux なら `tmux kill-server`)。残しておくと、その中のシェルは `docker` グループに入らないままです。ログインし直したら、次が `docker` を含む行を表示することを確かめます。
+
+   ```sh
+   id -nG | grep -w docker
+   ```
 
 4. 論理ボリュームを作ります。**NVMe の中身はすべて消えます。** `lsblk` で NVMe の名前を確かめ、`DISK` に入れます。NVMe なら `/dev/nvme0n1`、USB でつないだ SSD なら `/dev/sda` のような名前です。SD カード(`/dev/mmcblk0`)を指定しないでください。
 
@@ -578,10 +596,13 @@ SD カードと NVMe の両方を失ったとき、または新しい Raspberry 
 
    ```sh
    make
-   sudo install -m 644 -o root -g root logrotate/koitohan /etc/logrotate.d/koitohan
    ```
 
-   `make` は、新しい CA と証明書を作ります。2行目は、ログを切り替える logrotate の設定を置きます。
+   `make` は、新しい CA と証明書を作ります。終わったら、ログを切り替える logrotate の設定を置きます。
+
+   ```sh
+   sudo install -m 644 -o root -g root logrotate/koitohan /etc/logrotate.d/koitohan
+   ```
 
 9. LDAP ディレクトリを戻します。
 

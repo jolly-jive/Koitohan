@@ -212,17 +212,21 @@ NVMe か USB の SSD のある Raspberry Pi に、Koitohan を初めて組むと
    sudo reboot
    ```
 
-3. Docker と LVM を入れ、Docker を止めます。Docker は、[Docker の手順](https://docs.docker.com/engine/install/debian/)のとおりに apt のリポジトリを足してから入れます。
+3. Docker と LVM を入れ、Docker を止めます。まず、[Docker の手順](https://docs.docker.com/engine/install/debian/)のとおりに、apt のリポジトリを足して Docker を入れます。最後の `sudo docker run hello-world` は、実行しても構いません。それが終わったら、次に進みます。
 
    ```sh
-   sudo apt install docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin lvm2
+   sudo apt install lvm2
    sudo usermod -aG docker "$USER"
    sudo systemctl stop docker.socket docker.service containerd.service
    ```
 
    Docker を止めるのは、Docker が使うディレクトリ(`/var/lib/docker` と `/var/lib/containerd`)に、手順 6 で論理ボリュームをマウントするためです。手順 7 の再起動まで止めたままにします。
 
-   `usermod` を反映するため、一度ログアウトして、ログインし直します。
+   `usermod` を反映するため、一度ログアウトして、ログインし直します。tmux や screen を使っているときは、それも終わらせてからログアウトします(tmux なら `tmux kill-server`)。残しておくと、その中のシェルは `docker` グループに入らないままです。ログインし直したら、次が `docker` を含む行を表示することを確かめます。
+
+   ```sh
+   id -nG | grep -w docker
+   ```
 
 4. 論理ボリュームを作ります(大きさは「[レイアウト](#レイアウト)」の表のとおりです)。**NVMe の中身はすべて消えます。** `lsblk` で NVMe の名前を確かめ、`DISK` に入れます。NVMe なら `/dev/nvme0n1`、USB でつないだ SSD なら `/dev/sda` のような名前です。SD カード(`/dev/mmcblk0`)を指定しないでください。
 
@@ -349,12 +353,16 @@ NVMe か USB の SSD のある Raspberry Pi に、Koitohan を初めて組むと
    $EDITOR .env
    make
    $EDITOR freeradius/config/clients.conf
-   sudo install -m 644 -o root -g root logrotate/koitohan /etc/logrotate.d/koitohan
    ```
 
    - `.env` の項目は「[設定](configuration.ja.md)」にあります。
    - `make` は、証明書、LDIF、FreeRADIUS の LDAP の設定、sshd のホスト鍵、logrotate の設定を作り、`clients.conf.sample` から `freeradius/config/clients.conf` を作ります。サンプルのクライアントを、自分の機器に書き換えてください。
-   - `install` は、ログを切り替える logrotate の設定を置きます(「[ローテーション](logs.ja.md#ローテーション)」)。
+
+   続けて、ログを切り替える logrotate の設定を置きます(「[ローテーション](logs.ja.md#ローテーション)」)。
+
+   ```sh
+   sudo install -m 644 -o root -g root logrotate/koitohan /etc/logrotate.d/koitohan
+   ```
 
 9. 確かめて、スタックを起動します。
 
