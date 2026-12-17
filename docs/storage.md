@@ -212,17 +212,21 @@ They put the repository at `/srv/koitohan`. The volumes are mounted at the paths
    sudo reboot
    ```
 
-3. Install Docker and LVM, and stop Docker. Add the apt repository of Docker first, as in [the steps of Docker](https://docs.docker.com/engine/install/debian/).
+3. Install Docker and LVM, and stop Docker. First follow [the steps of Docker](https://docs.docker.com/engine/install/debian/) to add its apt repository and install Docker. You may run the `sudo docker run hello-world` at their end. Then go on with these:
 
    ```sh
-   sudo apt install docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin lvm2
+   sudo apt install lvm2
    sudo usermod -aG docker "$USER"
    sudo systemctl stop docker.socket docker.service containerd.service
    ```
 
    Docker is stopped because step 6 mounts volumes on the directories it uses (`/var/lib/docker` and `/var/lib/containerd`). Keep it stopped until the reboot of step 7.
 
-   Log out and log in again, so that `usermod` takes effect.
+   Log out and log in again, so that `usermod` takes effect. If you use tmux or screen, end it before you log out (for tmux, `tmux kill-server`): the shells in one that is left running stay outside the `docker` group. Once logged in again, check that this shows a line with `docker`:
+
+   ```sh
+   id -nG | grep -w docker
+   ```
 
 4. Make the volumes, with the sizes in the table of [The layout](#the-layout). **This deletes everything on the NVMe.** Find the name of the NVMe with `lsblk`, and put it in `DISK`: `/dev/nvme0n1` for an NVMe, or a name like `/dev/sda` for an SSD on USB. Do not give the SD card (`/dev/mmcblk0`).
 
@@ -349,12 +353,16 @@ They put the repository at `/srv/koitohan`. The volumes are mounted at the paths
    $EDITOR .env
    make
    $EDITOR freeradius/config/clients.conf
-   sudo install -m 644 -o root -g root logrotate/koitohan /etc/logrotate.d/koitohan
    ```
 
    - The items of `.env` are in [Configuration](configuration.md).
    - `make` makes the certificates, the LDIF, the LDAP configuration of FreeRADIUS, the host keys of sshd and the configuration of logrotate, and makes `freeradius/config/clients.conf` from `clients.conf.sample`. Replace the sample clients with your devices.
-   - `install` puts the configuration of logrotate, which turns over the logs, in place ([Rotation](logs.md#rotation)).
+
+   Then put the configuration of logrotate, which turns over the logs, in place ([Rotation](logs.md#rotation)):
+
+   ```sh
+   sudo install -m 644 -o root -g root logrotate/koitohan /etc/logrotate.d/koitohan
+   ```
 
 9. Check, and start the stack:
 

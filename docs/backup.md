@@ -129,6 +129,8 @@ This is for an SD card that has failed, or for installing the OS again. The volu
 
 These steps put the repository at `/srv/koitohan`. If it was at another path, read every `/srv/koitohan` as that path. The volumes are mounted at the paths of the repository.
 
+On a host of a [pair](pair.md), make sure that files can be copied to and from the other host: on the way, the two hosts give their CAs to each other. With scp, for example, you need to be able to log in to the other host from this one over SSH. The SSH keys that were on the old SD card are not on the new one.
+
 1. Write Raspberry Pi OS Lite (64-bit) to the new SD card with Raspberry Pi Imager. In Imager, set the user, SSH and the network.
    - Give the user the same name as before. The first user that Imager makes gets uid 1000, which owns the files on the NVMe (the logs and the backups).
    - The host name may differ from before. It only goes into the `OU` of the certificates and into the names of the backups. In a [pair](pair.md), different names on the two hosts tell them apart in the logs.
@@ -154,10 +156,10 @@ These steps put the repository at `/srv/koitohan`. If it was at another path, re
    sudo reboot
    ```
 
-3. Install Docker and LVM, and stop Docker. Add the apt repository of Docker first, as in [the steps of Docker](https://docs.docker.com/engine/install/debian/).
+3. Install Docker and LVM, and stop Docker. First follow [the steps of Docker](https://docs.docker.com/engine/install/debian/) to add its apt repository and install Docker. You may run the `sudo docker run hello-world` at their end. Then go on with these:
 
    ```sh
-   sudo apt install docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin lvm2
+   sudo apt install lvm2
    sudo usermod -aG docker "$USER"
    sudo systemctl stop docker.socket docker.service containerd.service
    sudo vgchange -ay koitohan
@@ -168,7 +170,11 @@ These steps put the repository at `/srv/koitohan`. If it was at another path, re
 
    **From here to the reboot of step 8, keep Docker stopped, and do not reboot the host.** `/var/lib/docker` on the NVMe still has the containers that ran with the old SD card. When Docker starts, they start too, and Docker makes empty directories owned by root in place of the files that are not there yet (the certificates, `clients.conf`). `make` of step 6 then fails. Once the settings are back and `make` has run, the old containers start as they should.
 
-   Log out and log in again, so that `usermod` takes effect.
+   Log out and log in again, so that `usermod` takes effect. If you use tmux or screen, end it before you log out (for tmux, `tmux kill-server`): the shells in one that is left running stay outside the `docker` group. Once logged in again, check that this shows a line with `docker`:
+
+   ```sh
+   id -nG | grep -w docker
+   ```
 
 4. Clone the repository:
 
@@ -234,17 +240,20 @@ These steps put the repository at `/srv/koitohan`. If it was at another path, re
    `bin/bootstrap.sh` shows `State 3: the LDAP directory is here, the settings are not (a new SD card?).`, and that it puts back `.env`, `clients.conf` and `openssh/hostkeys` from the newest archive in `/var/backups/koitohan`.
 
    - With another host name, it shows `NOTE: taken on another host than this one`. That is fine.
-   - When it shows `NOTE: this repository is at another commit`, move to the commit of the archive: answer `no` to stop, run `git checkout <the commit shown>`, and run `bin/bootstrap.sh` again.
+   - When it shows `NOTE: this repository is at another commit`, move to the commit of the archive: answer `no` to stop, run `git checkout <commit of the archive>`, and run `bin/bootstrap.sh` again. `<commit of the archive>` is the one after `at commit`, on the line that starts with `taken`. The one in parentheses on the `NOTE` line is the commit the repository is at now: do not use it.
    - When it stops at old containers or at directories owned by root, Docker has started. Remove them with the commands it shows, and run it again.
 
    If all is well, answer `yes`. Then run:
 
    ```sh
    make
-   sudo install -m 644 -o root -g root logrotate/koitohan /etc/logrotate.d/koitohan
    ```
 
-   `make` makes a new CA and new certificates. The second line puts the configuration of logrotate, which turns over the logs, in place. It was on the SD card, and is gone.
+   `make` makes a new CA and new certificates. When it is done, put the configuration of logrotate, which turns over the logs, in place. It was on the SD card, and is gone.
+
+   ```sh
+   sudo install -m 644 -o root -g root logrotate/koitohan /etc/logrotate.d/koitohan
+   ```
 
 7. On a host of a [pair](pair.md), give the CAs to each other again before starting: `make` has made a new CA here, and the CA of the other host (`openldap/peer/ca.pem`) is not in the archive. `<other host>` is the address of the other host.
 
@@ -275,9 +284,12 @@ These steps put the repository at `/srv/koitohan`. If it was at another path, re
    ```
 
    - `make host_check` should show only `OK` and `SKIP`. The lines of `storage`, `docker.service` and `containerd.service` show that the data is on the NVMe, and that Docker waits for the mounts.
-   - On a host of a [pair](pair.md), run `make down && make up` on the other host, so that it reads the new CA. Then check that `bin/check_services.sh` shows `OK pair: the same ... entries as the other host` on both hosts.
+   - The old containers are still on the NVMe, and started with Docker at the reboot. `make up` may therefore show only `Running`. That is fine.
+   - On a host of a [pair](pair.md), `bin/check_services.sh` shows `WARN pair: cannot read the other host` at this point: the other host has not read the new CA yet. Run `make down && make up` on the other host, so that it does. Then check that `bin/check_services.sh` shows `OK pair: the same ... entries as the other host` on both hosts.
 
 10. Check that the devices can log in over RADIUS, and that their logs arrive in `syslog-ng/log/Hosts/`. When a user logs in over SSH, there is no warning: the host keys are the same as before.
+
+    If step 6 moved to an older commit, go back to the branch you follow with `git switch main`, and bring in the later changes as for a running Koitohan.
 
 Keep the old SD card until you are sure. Putting it back in brings back the state before.
 
@@ -413,6 +425,8 @@ This is for when both the SD card and the NVMe are lost, or for building Koitoha
 
 These steps put the repository at `/srv/koitohan`.
 
+On a host of a [pair](pair.md), make sure that files can be copied to and from the other host: on the way, the two hosts give their CAs to each other. With scp, for example, you need to be able to log in to the other host from this one over SSH. The SSH keys that were on the old SD card are not on the new one.
+
 1. Write Raspberry Pi OS Lite (64-bit) to a new SD card with Raspberry Pi Imager. In Imager, set the user, SSH and the network.
    - The host name may differ from before. It only goes into the `OU` of the certificates and into the names of the backups. In a [pair](pair.md), different names on the two hosts tell them apart in the logs.
 
@@ -437,17 +451,21 @@ These steps put the repository at `/srv/koitohan`.
    sudo reboot
    ```
 
-3. Install Docker and LVM, and stop Docker. Add the apt repository of Docker first, as in [the steps of Docker](https://docs.docker.com/engine/install/debian/).
+3. Install Docker and LVM, and stop Docker. First follow [the steps of Docker](https://docs.docker.com/engine/install/debian/) to add its apt repository and install Docker. You may run the `sudo docker run hello-world` at their end. Then go on with these:
 
    ```sh
-   sudo apt install docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin lvm2
+   sudo apt install lvm2
    sudo usermod -aG docker "$USER"
    sudo systemctl stop docker.socket docker.service containerd.service
    ```
 
    Docker is stopped because step 6 mounts volumes on the directories it uses (`/var/lib/docker` and `/var/lib/containerd`). Keep it stopped until the reboot of step 7.
 
-   Log out and log in again, so that `usermod` takes effect.
+   Log out and log in again, so that `usermod` takes effect. If you use tmux or screen, end it before you log out (for tmux, `tmux kill-server`): the shells in one that is left running stay outside the `docker` group. Once logged in again, check that this shows a line with `docker`:
+
+   ```sh
+   id -nG | grep -w docker
+   ```
 
 4. Make the volumes. **This deletes everything on the NVMe.** Find the name of the NVMe with `lsblk`, and put it in `DISK`: `/dev/nvme0n1` for an NVMe, or a name like `/dev/sda` for an SSD on USB. Do not give the SD card (`/dev/mmcblk0`).
 
@@ -578,10 +596,13 @@ These steps put the repository at `/srv/koitohan`.
 
    ```sh
    make
-   sudo install -m 644 -o root -g root logrotate/koitohan /etc/logrotate.d/koitohan
    ```
 
-   `make` makes a new CA and new certificates. The second line puts the configuration of logrotate, which turns over the logs, in place.
+   `make` makes a new CA and new certificates. When it is done, put the configuration of logrotate, which turns over the logs, in place.
+
+   ```sh
+   sudo install -m 644 -o root -g root logrotate/koitohan /etc/logrotate.d/koitohan
+   ```
 
 9. Put back the LDAP directory.
 
