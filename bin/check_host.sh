@@ -7,7 +7,8 @@
 # the basic design), the sync of the host clock, and an LDAP server left
 # by the slapd package that earlier versions needed. What is under
 # tftpd-hpa/tftpboot/ is looked at from inside the tftpd-hpa container,
-# when it is running.
+# and the clients of clients.conf against the DEVICE_NETWORKS of the
+# freeradius container, when they are running.
 #
 #   check_host.sh
 #
@@ -26,6 +27,7 @@ ROOT_DIR="${SCRIPT_DIR%/*}"
 cd "${ROOT_DIR}"
 
 source "${SCRIPT_DIR}/lib/check_tftpboot.sh"
+source "${SCRIPT_DIR}/lib/check_clients_conf.sh"
 
 [[ $# -eq 0 ]] || { echo "usage: ${0##*/}" >&2; exit 2; }
 
@@ -143,6 +145,16 @@ else
     ng "${FREERADIUS_LOG}: not owned by ${FREERAD_UID}:${FREERAD_UID}: ${NOT_OWNED//$'\n'/ }" \
       "sudo chown -R ${FREERAD_UID}:${FREERAD_UID} ${FREERADIUS_LOG}"
   fi
+fi
+
+### freeradius/config/clients.conf
+# Against the DEVICE_NETWORKS that freeradius was started with, so only
+# when it runs (bin/lib/check_clients_conf.sh)
+FREERADIUS_ID=$(docker compose ps -q --status running freeradius 2> /dev/null)
+if [[ -z "${FREERADIUS_ID}" ]]; then
+  skip 'freeradius: not running, so the clients of clients.conf are not checked'
+else
+  check_clients_conf "${FREERADIUS_ID}"
 fi
 
 ### tftpd-hpa/tftpboot/

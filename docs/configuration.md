@@ -121,6 +121,8 @@ client access-switches {
 }
 ```
 
+Give each client a shared secret of its own, and the same on the device. Anyone who knows the secret can read the passwords that the device sends. `changeme` of the sample is an NG of `bin/check_services.sh` and `make host_check`, except for the loopback. Their addresses have to be in `DEVICE_NETWORKS` as well (see [Device networks](#device-networks)), which the two commands also check.
+
 `nas_type` is matched case-insensitively by prefix.
 
 | `nas_type`                | Attribute                    | admin                 | operator           | readonly           |

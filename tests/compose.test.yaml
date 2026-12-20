@@ -77,7 +77,8 @@ services:
       - ./tests/generated/CA/default-ca.pem:/etc/freeradius/certs/ca.crt:ro
       - ./tests/generated/CA/freeradius_client.crt:/etc/freeradius/certs/client.crt:ro
       - ./tests/generated/CA/freeradius_client.key:/etc/freeradius/certs/client.key:ro
-      - ./tests/clients.conf:/etc/freeradius/clients.conf:ro
+      # a copy of tests/clients.conf, which the test adds clients to
+      - ./tests/generated/freeradius/config/clients.conf:/etc/freeradius/clients.conf:ro
       - ./tests/generated/freeradius/config/mods-available/ldap_openldap:/etc/freeradius/mods-available/ldap_openldap:ro
       # keeps the test out of freeradius/log
       - /var/log/freeradius

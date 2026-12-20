@@ -121,6 +121,8 @@ client access-switches {
 }
 ```
 
+共有シークレットはクライアントごとに決め、機器にも同じものを設定してください。共有シークレットを知っている人は、その機器が送るパスワードを読めます。サンプルの `changeme` のままだと、ループバックを除いて、`bin/check_services.sh` と `make host_check` が NG にします。アドレスは `DEVICE_NETWORKS` にも含まれている必要があり(「[機器のネットワーク](#機器のネットワーク)」を参照)、これも2つのコマンドが確かめます。
+
 `nas_type` は大文字小文字を区別せず、前方一致で判定します。
 
 | `nas_type`                | 属性                         | admin                 | operator           | readonly           |

@@ -18,7 +18,8 @@
 # Docker host, they would come from the gateway of the network, which
 # DEVICE_NETWORKS may not take. RADIUS needs a client for 127.0.0.1 in
 # clients.conf. Each run leaves a line of a request for a missing file
-# in the log of tftpd-hpa.
+# in the log of tftpd-hpa. The clients of clients.conf are checked
+# against DEVICE_NETWORKS too (bin/lib/check_clients_conf.sh).
 #
 # COMPOSE_PROJECT_NAME and COMPOSE_FILE select another stack, as
 # tests/smoke.sh does.
@@ -31,6 +32,7 @@ ROOT_DIR="${SCRIPT_DIR%/*}"
 cd "${ROOT_DIR}"
 
 source "${SCRIPT_DIR}/lib/check_tftpboot.sh"
+source "${SCRIPT_DIR}/lib/check_clients_conf.sh"
 
 QUIET=''
 while getopts 'q' OPT; do
@@ -224,31 +226,18 @@ if ! running freeradius; then
   skip 'freeradius: not running, not checked'
 else
   CLIENTS_CONF=$(source_of "${CONTAINER[freeradius]}" /etc/freeradius/clients.conf)
-  # the secret of the first client that covers 127.0.0.1. A nested
-  # section ends the client early, which is fine while ipaddr and
-  # secret come first.
-  SECRET=$(awk '
-    function value(line) {
-      sub(/^[^=]*=[ \t]*/, "", line)
-      if (line ~ /^"/) {
-        sub(/^"/, "", line)
-        sub(/".*/, "", line)
-      } else {
-        sub(/[ \t#].*/, "", line)
-      }
-      return line
-    }
-    /^[ \t]*#/ { next }
-    /^[ \t]*client[ \t]/ { inside = 1; ip = ""; secret = ""; next }
-    inside && /^[ \t]*(ipaddr|ipv4addr)[ \t]*=/ { ip = value($0) }
-    inside && /^[ \t]*secret[ \t]*=/ { secret = value($0) }
-    inside && /^[ \t]*}/ {
-      if ((ip == "127.0.0.1" || ip == "127.0.0.1/32" || ip == "127.0.0.0/8") && secret != "") {
-        print secret
-        exit
-      }
-      inside = 0
-    }' "${CLIENTS_CONF}" 2> /dev/null)
+  check_clients_conf "${CONTAINER[freeradius]}"
+  # the secret of the first client that covers 127.0.0.1
+  SECRET=''
+  LOOPBACK=$(ipv4_to_int 127.0.0.1)
+  while IFS=$'\t' read -r _ ADDRESS CLIENT_SECRET; do
+    PREFIX=$(ipv4_prefix "${ADDRESS}") || continue
+    read -r START LENGTH <<< "${PREFIX}"
+    if (( LOOPBACK >> (32 - LENGTH) == START >> (32 - LENGTH) )) && [[ -n "${CLIENT_SECRET}" ]]; then
+      SECRET=${CLIENT_SECRET}
+      break
+    fi
+  done <<< "$(clients_conf_entries "${CLIENTS_CONF}" 2> /dev/null)"
   if [[ -z "${SECRET}" ]]; then
     warn 'freeradius: no client for 127.0.0.1 in clients.conf, so RADIUS is not checked' \
       "Add one to ${CLIENTS_CONF:-clients.conf}, as freeradius/config/clients.conf.sample has, then docker compose restart freeradius."
