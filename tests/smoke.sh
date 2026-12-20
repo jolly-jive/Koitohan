@@ -1045,6 +1045,55 @@ function check_clients_union() {
   done
 }
 
+# How clients_conf_entries (bin/lib/check_clients_conf.sh) reads the
+# lines of SMOKE_ENTRIES_CLIENTS: the values as FreeRADIUS 4 takes
+# them (seen in the shortname that freeradius -XC prints). Runs the
+# library on its own, without the stack.
+function check_clients_entries() {
+  local LINE GOT WHY
+  local -a EXPECTS=(
+    $'smoke-p1\t10.9.0.1\ta"b#c'
+    $'smoke-p2\t10.9.0.2\tit\\\'s#d'
+    $'smoke-p3\t10.9.0.3\te\\fmg'
+    $'smoke-p4\t10.9.0.4\tchangeme'
+  )
+
+  GOT=$(bash -c 'source bin/lib/check_clients_conf.sh; clients_conf_entries <(echo "$1")' \
+    _ "${SMOKE_ENTRIES_CLIENTS}" 2>&1)
+  for LINE in "${EXPECTS[@]}"; do
+    WHY=''
+    grep -q -x -F -- "${LINE}" <<< "${GOT}" || WHY="expected ${LINE}, got ${GOT}"
+    report 'clients.conf' 'entries' "${LINE%%$'\t'*}" "${WHY}"
+  done
+}
+
+# what check_clients_entries reads: a quote and a "#" in double quotes,
+# the same in single quotes, where FreeRADIUS keeps the backslash, a
+# backslash in double quotes, and the secret of the sample in single
+# quotes, which has to be read without them. A comment after a brace,
+# with an apostrophe in it, and no blank around "=".
+SMOKE_ENTRIES_CLIENTS='
+client smoke-p1 {	# it'"'"'s a comment
+	ipaddr=10.9.0.1
+	secret = "a\"b#c" # it'"'"'s
+}
+client smoke-p2 {
+	ipaddr = 10.9.0.2
+	secret = '"'it\\'s#d'"'
+}
+# client smoke-commented {
+client smoke-p3 {
+	ipaddr	=	10.9.0.3
+	secret = "e\\f\mg"
+	limit {	# TCP only
+		max_connections = 16
+	} # limit'"'"'s end
+} # end'"'"'s
+client smoke-p4 {
+	ipv4addr = 10.9.0.4
+	secret = '"'changeme'"'
+}'
+
 # what check_clients_lines adds to clients.conf: one client outside
 # DEVICE_NETWORKS (TEST-NET-1), one partly outside, one of IPv6, one
 # with the secret of the sample, and one of the loopback with it, which
@@ -1777,6 +1826,7 @@ fi
 # reads it only when it starts, is not restarted while it has them.
 CLIENTS_CONF_TEST=${KOITOHAN_GENERATED_ROOT}/freeradius/config/clients.conf
 check_clients_union
+check_clients_entries
 check_clients_lines fine
 echo "${SMOKE_BAD_CLIENTS}" >> "${CLIENTS_CONF_TEST}"
 check_clients_lines broken
