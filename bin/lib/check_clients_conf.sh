@@ -21,11 +21,13 @@
 #
 # The file is read as FreeRADIUS writes it: one item on a line, "{" at
 # the end of the line that opens a section, and "}" on a line of its
-# own. A client has one section in it, limit, which has none (the
-# clients that freeradius -XC prints, FreeRADIUS 4). A section deeper
-# than that stops the check with a WARN, rather than read it wrong: see
-# it again when the image of FreeRADIUS is updated. $INCLUDE is not
-# followed.
+# own, each maybe with a comment after it. A client has one section in
+# it, limit, which has none (the clients that freeradius -XC prints,
+# FreeRADIUS 4). A section deeper than that stops the check with a
+# WARN, rather than read it wrong: see it again when the image of
+# FreeRADIUS is updated. Not read: $INCLUDE, a quoted name of a client,
+# a value in back quotes, and \n, \r or \t in double quotes (taken as
+# n, r or t).
 
 # the secret of clients.conf.sample
 CLIENTS_SAMPLE_SECRET='changeme'
@@ -36,32 +38,64 @@ CLIENTS_SAMPLE_SECRET='changeme'
 # on a section deeper than limit.
 function clients_conf_entries() {
   awk '
-    function value(line) {
-      sub(/^[^=]*=[ \t]*/, "", line)
-      if (line ~ /^"/) {
-        sub(/^"/, "", line)
-        sub(/".*/, "", line)
-      } else {
-        sub(/[ \t#].*/, "", line)
-      }
-      return line
+    # the last character of S
+    function last(s) {
+      return substr(s, length(s))
     }
+    # where the comment of LINE starts: its first "#", unless a quote
+    # comes before it (the "#" may be in the quotes: value() sees to
+    # that line). 0 if none.
+    function comment_at(line,   hash, double, single) {
+      hash = index(line, "#")
+      double = index(line, "\"")
+      single = index(line, "\047")
+      if (hash == 0 || (double > 0 && double < hash) || (single > 0 && single < hash)) return 0
+      return hash
+    }
+    # the value of the line "NAME = VALUE", without its quotes. In
+    # double quotes, a backslash takes the next character as it is; in
+    # single quotes, it is kept, and so is the next character.
+    function value(   text, quote, out, char, i) {
+      text = substr($0, index($0, "=") + 2)
+      quote = substr(text, 1, 1)
+      if (quote != "\"" && quote != "\047") return $3
+      for (i = 2; i <= length(text); i++) {
+        char = substr(text, i, 1)
+        if (char == quote) break
+        if (char == "\\") {
+          if (quote == "\047") out = out char
+          char = substr(text, ++i, 1)
+        }
+        out = out char
+      }
+      return out
+    }
+    # Each line without its comment, the blanks at both ends, and with
+    # one blank on each side of its first "=": no name has an "=", and a
+    # quoted value comes after it.
+    {
+      hash = comment_at($0)
+      if (hash > 0) $0 = substr($0, 1, hash - 1)
+      sub(/^[ \t]+/, "")
+      sub(/[ \t]+$/, "")
+      sub(/[ \t]*=[ \t]*/, " = ")
+    }
+    $0 == "" { next }
     # 0: outside the clients, 1: in a client, 2: in a section of it
-    /^[ \t]*(#|$)/ { next }
-    state == 0 && /^[ \t]*client[ \t]/ {
+    state == 0 && $1 == "client" {
       name = $2
-      sub(/\{.*/, "", name)
+      if (last(name) == "{") name = substr(name, 1, length(name) - 1)
       state = 1; address = ""; secret = ""
       next
     }
-    state == 1 && /^[ \t]*(ipaddr|ipv4addr|ipv6addr)[ \t]*=/ { address = value($0); next }
-    state == 1 && /^[ \t]*secret[ \t]*=/ { secret = value($0); next }
-    /\{[ \t]*(#.*)?$/ {
+    state == 1 && ($1 == "ipaddr" || $1 == "ipv4addr" || $1 == "ipv6addr") { address = value(); next }
+    state == 1 && $1 == "secret" { secret = value(); next }
+    last($0) == "{" {
       if (state == 2) exit 3
       if (state == 1) state = 2
       next
     }
-    /^[ \t]*\}[ \t]*(#.*)?$/ {
+    $0 == "}" {
       if (state == 2) {
         state = 1
       } else if (state == 1) {
