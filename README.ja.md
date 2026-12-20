@@ -85,6 +85,7 @@ FreeRADIUS は uid 101 で動作し、`freeradius/log/` にログを書き込み
 
 - 上の `sudo` の手作業
 - 「[TFTP](docs/tftp.ja.md)」の `configs/` と `incoming/` のファイルシステムと、`tftpboot/` の下
+- `clients.conf` のクライアントが `DEVICE_NETWORKS` に含まれているかと、サンプルの共有シークレットのままのものがないか(FreeRADIUS が動いているとき)
 - データのディスクとマウントの順序(「[データを NVMe に置く](docs/storage.ja.md)」を参照)
 - 「[SSH](docs/ssh.ja.md)」が必要とするメモリのコントローラ
 - 時刻の同期

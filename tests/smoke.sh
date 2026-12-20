@@ -982,6 +982,115 @@ function check_tftpboot_lines() {
   done
 }
 
+# The clients of clients.conf (bin/lib/check_clients_conf.sh), from the
+# output of bin/check_services.sh without -q. WHO is 'fine', 'broken'
+# with the clients of SMOKE_BAD_CLIENTS added, or 'deep' with
+# SMOKE_DEEP_CLIENT added. Each line expected has to be there as it is:
+# a client of the loopback with the secret of the sample must not show
+# up in the NG.
+function check_clients_lines() {
+  local WHO=${1}
+  local OUT EXPECT WHY
+  local -a EXPECTS
+
+  OUT=$(COMPOSE_PROJECT_NAME=koitohan-test COMPOSE_FILE=compose.yaml:tests/compose.test.yaml \
+    bin/check_services.sh 2>&1)
+  if [[ "${WHO}" == fine ]]; then
+    EXPECTS=(
+      'OK    clients.conf: no client has the secret of the sample'
+      "OK    clients.conf: every client is in DEVICE_NETWORKS (${ALLOWED_NETWORKS})"
+    )
+  elif [[ "${WHO}" == broken ]]; then
+    EXPECTS=(
+      'NG    clients.conf: the secret of the sample, changeme, in: smoke-sample'
+      "WARN  clients.conf: not in DEVICE_NETWORKS (${ALLOWED_NETWORKS}), all or in part: smoke-outside (192.0.2.1) smoke-partly (192.168.0.0/15) smoke-ipv6 (2001:db8::1)"
+    )
+  else
+    EXPECTS=(
+      "WARN  clients.conf: a section deeper than client and limit in ${KOITOHAN_GENERATED_ROOT}/freeradius/config/clients.conf, so the clients are not checked"
+    )
+  fi
+  for EXPECT in "${EXPECTS[@]}"; do
+    WHY=''
+    grep -q -x -F -- "${EXPECT}" <<< "${OUT}" || WHY="expected ${EXPECT}"
+    report 'clients.conf' "${WHO}" "${EXPECT}" "${WHY}" "${OUT}"
+  done
+}
+
+# A client that only the union of DEVICE_NETWORKS covers
+# (ipv4_covered of bin/lib/check_clients_conf.sh), which the networks
+# of the test stack cannot show: the two halves of a /23 cover it, but
+# not the /22 around it. Runs the library on its own, without the stack.
+function check_clients_union() {
+  local CLIENT EXPECT GOT WHY
+
+  for CLIENT in '192.168.0.0/23 covered' '192.168.0.0/22 not covered'; do
+    read -r CLIENT EXPECT <<< "${CLIENT}"
+    GOT=$(bash -c '
+      source bin/lib/check_clients_conf.sh
+      for NETWORK in 192.168.0.0/24 192.168.1.0/24; do
+        read -r START LENGTH <<< "$(ipv4_prefix "${NETWORK}")"
+        CLIENTS_NET_START+=("${START}")
+        CLIENTS_NET_LENGTH+=("${LENGTH}")
+      done
+      read -r START LENGTH <<< "$(ipv4_prefix "$1")"
+      if ipv4_covered "${START}" "${LENGTH}"; then
+        echo covered
+      else
+        echo not covered
+      fi' _ "${CLIENT}" 2>&1)
+    WHY=''
+    [[ "${GOT}" == "${EXPECT}" ]] || WHY="expected ${EXPECT}, got ${GOT}"
+    report 'clients.conf' 'union' "${CLIENT} ${EXPECT}" "${WHY}"
+  done
+}
+
+# what check_clients_lines adds to clients.conf: one client outside
+# DEVICE_NETWORKS (TEST-NET-1), one partly outside, one of IPv6, one
+# with the secret of the sample, and one of the loopback with it, which
+# is no NG
+SMOKE_BAD_CLIENTS='
+client smoke-outside {
+	ipaddr = 192.0.2.1
+	secret = testing123
+}
+
+client smoke-partly {
+	ipaddr = 192.168.0.0/15
+	secret = testing123
+}
+
+client smoke-ipv6 {
+	ipv6addr = 2001:db8::1
+	secret = testing123
+}
+
+client smoke-sample {
+	ipaddr = 10.0.0.1
+	secret = changeme
+}
+
+client smoke-loopback {
+	ipaddr = 127.0.0.0/8
+	secret = changeme
+}'
+
+# what makes check_clients_lines stop: a section in a section of a
+# client, which clients.conf of FreeRADIUS 4 does not have. The limit
+# section, with a comment after the brace, does not stop it.
+SMOKE_DEEP_CLIENT='
+client smoke-deep {
+	ipaddr = 10.0.0.2
+	secret = testing123
+	limit {	# TCP only
+		max_connections = 16
+	}
+	tls {
+		verify {
+		}
+	}
+}'
+
 # what tftpd-hpa holds as PATH under /tftpboot: owner, mode, size and
 # checksum, or 'missing'
 function tftp_stored() {
@@ -1425,6 +1534,8 @@ mkdir -p "${KOITOHAN_GENERATED_ROOT}"/{CA,openldap/ldif,openldap/peer,freeradius
 chmod 700 "${KOITOHAN_GENERATED_ROOT}/CA"
 # the file to fetch over TFTP, in the firmware of the test stack
 echo koitohan-smoke > "${KOITOHAN_GENERATED_ROOT}/tftpboot/firmware/smoke.txt"
+# clients.conf of the test stack, which check_clients_lines adds to
+cp tests/clients.conf "${KOITOHAN_GENERATED_ROOT}/freeradius/config/clients.conf"
 if ! { scripts/create_certs.sh > /dev/null 2>&1 \
        && scripts/generate_ldap_base.sh \
        && scripts/generate_freeradius_ldap.sh \
@@ -1659,6 +1770,25 @@ if ! "${COMPOSE[@]}" exec -T tftpd-hpa \
    || ! rmdir "${TFTPBOOT_FIRMWARE}/smoke-closed" \
    || ! rm -f "${TFTPBOOT_FIRMWARE}/smoke-0000.bin"; then
   echo 'could not remove the directories and files under tftpboot/'
+  exit 1
+fi
+# The clients of clients.conf. The file is written over in place, as
+# the container has it mounted as a single file, and FreeRADIUS, which
+# reads it only when it starts, is not restarted while it has them.
+CLIENTS_CONF_TEST=${KOITOHAN_GENERATED_ROOT}/freeradius/config/clients.conf
+check_clients_union
+check_clients_lines fine
+echo "${SMOKE_BAD_CLIENTS}" >> "${CLIENTS_CONF_TEST}"
+check_clients_lines broken
+check_services clients 'clients.conf: the secret of the sample, changeme, in: smoke-sample'
+if ! cp tests/clients.conf "${CLIENTS_CONF_TEST}"; then
+  echo 'could not put clients.conf of the test stack back'
+  exit 1
+fi
+echo "${SMOKE_DEEP_CLIENT}" >> "${CLIENTS_CONF_TEST}"
+check_clients_lines deep
+if ! cp tests/clients.conf "${CLIENTS_CONF_TEST}"; then
+  echo 'could not put clients.conf of the test stack back'
   exit 1
 fi
 "${COMPOSE[@]}" stop syslog-ng > /dev/null 2>&1

@@ -85,6 +85,7 @@ The `chown` and `chmod` on `firmware/` open the directory to the users with the 
 
 - the steps above done with `sudo`
 - the filesystems of `configs/` and `incoming/` of [TFTP](docs/tftp.md), and what is under `tftpboot/`
+- the clients of `clients.conf`, against `DEVICE_NETWORKS`, and whether one still has the shared secret of the sample (while FreeRADIUS runs)
 - the data disk and the order of its mounts (see [Data on the NVMe](docs/storage.md))
 - the memory controller that [SSH](docs/ssh.md) needs
 - the sync of the clock

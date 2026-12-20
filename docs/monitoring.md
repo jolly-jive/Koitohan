@@ -20,6 +20,7 @@ If you have monitoring apart from Koitohan (a monitoring server you already run,
 | Containers              | The state of the containers that should be up (with the number of restarts)                                                                               | one is not running (NG)                                               |
 | OpenLDAP                | From the OpenSSH container, binds over LDAPS with its certificate and reads the LDAP directory                                                            | the bind or the read fails (NG)                                       |
 | FreeRADIUS              | Sends Status-Server from inside the container                                                                                                             | no answer (NG)                                                        |
+| `clients.conf`          | Each client against `DEVICE_NETWORKS` of the FreeRADIUS container, and its shared secret                                                                  | one is not in it, all or in part (WARN); `changeme` (NG)              |
 | syslog-ng               | Asks over its control socket                                                                                                                              | no answer (NG)                                                        |
 | Where logs go           | The space on the filesystem of `syslog-ng/log/`                                                                                                           | 90% or more used (WARN)                                               |
 | tftpd-hpa               | Asks for a missing file from inside the container                                                                                                         | no `File not found` comes back (NG)                                   |
@@ -39,6 +40,13 @@ The WARN under `tftpboot/` names each directory or file, with the commands that 
 
 - A directory under `configs/` or `incoming/` that `in.tftpd` cannot write in: most often made by a user with the role `admin` over SSH, or with `mkdir` on the Docker host. Make it as in [Things to know](tftp.md#things-to-know) of TFTP.
 - A file in `firmware/` that `in.tftpd` cannot read: it was put with mode 0600. The devices cannot fetch it until it is `chmod 644`.
+
+The clients of `clients.conf` are checked against the `DEVICE_NETWORKS` that FreeRADIUS was started with, not against `.env`. `make host_check` does the same while FreeRADIUS runs.
+
+- A client not in `DEVICE_NETWORKS`, all or in part: FreeRADIUS never sees its requests from outside, and the device falls back to local authentication without a word. A range may be covered by more than one network of `DEVICE_NETWORKS`. A client of IPv6 is never in it, as Koitohan takes IPv4 only. Only that device is affected, so it is a WARN.
+- A client with the shared secret of `clients.conf.sample`, `changeme`: anyone who knows it can read the passwords that the device sends (NG). Give the client a secret of its own, the same on the device.
+- The loopback (`127.0.0.1`, `::1`) is left out of both: nothing outside the container reaches it. A client given by a host name is not checked against `DEVICE_NETWORKS` (SKIP).
+- A section in a section of a client (FreeRADIUS 4 has only `limit` in a client, with nothing nested in it) stops the check with a WARN, rather than read the file wrong.
 
 ## Running it
 
