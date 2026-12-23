@@ -84,7 +84,7 @@ Run these in the directory of the repository, as the user who runs the stack. Th
    sudo systemctl stop docker.socket docker.service containerd.service
    ```
 
-4. Copy each directory into its volume. `rsync -a` keeps the owners and the modes, of the files and of the directory itself (`2770` of `firmware/` and `configs/`, for example), and the `.gitkeep` files that git tracks. `lost+found`, which `mkfs.ext4` makes, is removed: `make host_check` would count it as a file of the wrong owner. `configs/` is copied from the image file mounted there now.
+4. Copy each directory into its volume. `rsync -a` keeps the owners and the modes, of the files and of the directory itself (`2770` of `firmware/` and `configs/`, for example), and the `.gitkeep` files that git tracks. `lost+found`, which `mkfs.ext4` makes, is removed: `make host_check` would count it as a file of the wrong owner. `configs/` and `incoming/` are copied from the image files mounted there now.
 
    ```sh
    sudo mkdir -p /mnt/koitohan
@@ -100,30 +100,21 @@ Run these in the directory of the repository, as the user who runs the stack. Th
    copy_to radius      freeradius/log
    copy_to tftplog     tftpd-hpa/log
    copy_to configs     tftpd-hpa/tftpboot/configs
+   copy_to incoming    tftpd-hpa/tftpboot/incoming
    copy_to firmware    tftpd-hpa/tftpboot/firmware
    copy_to docker      /var/lib/docker
    copy_to containerd  /var/lib/containerd
    copy_to varlog      /var/log
    ```
 
-   `incoming/` is new, and has nothing to copy. Give its volume the owner and the mode, and make the mount point, owned by root:
-
-   ```sh
-   sudo mount /dev/koitohan/incoming /mnt/koitohan \
-     && sudo rmdir /mnt/koitohan/lost+found \
-     && sudo chown 1000:10001 /mnt/koitohan \
-     && sudo chmod 2770 /mnt/koitohan
-   sudo umount /mnt/koitohan
-   sudo mkdir -p tftpd-hpa/tftpboot/incoming
-   ```
-
    `/var/lib/docker` and `/var/lib/containerd` may also start empty: skip their `copy_to`, and Docker builds and pulls the images again at the next `make up`. Copy `/var/log`: the packages made their directories in it when they were installed, and nothing makes them again.
 
-5. Mount the volumes at boot. First turn the line of `configs.img` in `/etc/fstab` into a comment. **Do not leave it**: with two lines for `configs/`, systemd mounts the first one, the image file, and drops the line of the volume with only a word in the journal. `make host_check` warns of it.
+5. Mount the volumes at boot. First turn the lines of `configs.img` and `incoming.img` in `/etc/fstab` into comments. **Do not leave them**: with two lines for `configs/`, systemd mounts the first one, the image file, and drops the line of the volume with only a word in the journal. `make host_check` warns of it.
 
    ```sh
    sudo sed -i '\|/tftpd-hpa/configs\.img |s|^|# |' /etc/fstab
-   grep configs /etc/fstab      # the line of configs.img starts with "# "
+   sudo sed -i '\|/tftpd-hpa/incoming\.img |s|^|# |' /etc/fstab
+   grep '\.img ' /etc/fstab      # the lines of configs.img and incoming.img start with "# "
    ```
 
    Then add the lines of the volumes:
@@ -176,7 +167,7 @@ Run these in the directory of the repository, as the user who runs the stack. Th
 
    ```sh
    findmnt -n -o TARGET,SOURCE | grep koitohan
-   make host_check      # "OK storage: the data is on nvme0n1", "OK docker.service: waits for the mounts on 9 paths" and "OK containerd.service: waits for the mount on /var/lib/containerd"
+   make host_check      # "OK storage: the data is on nvme0n1", "OK docker.service: waits for the mounts on 8 paths" and "OK containerd.service: waits for the mount on /var/lib/containerd"
    make up
    bin/check_services.sh
    ```
@@ -387,17 +378,17 @@ sudo mount --bind / /mnt/sd
 ls -la /mnt/sd/srv/koitohan/openldap/data    # the old copy
 ```
 
-1. Delete what is under each directory copied to a volume (`openldap/data`, `openldap/config`, `syslog-ng/log`, `freeradius/log`, `tftpd-hpa/log`, `tftpd-hpa/tftpboot/configs`, `tftpd-hpa/tftpboot/firmware`, `/var/lib/docker`, `/var/lib/containerd` and `/var/log`) with `sudo find /mnt/sd<path> -mindepth 1 -delete`. Check each path before you delete. Leave two of them:
-   - `tftpd-hpa/tftpboot/configs`: an empty directory owned by root (see [TFTP](tftp.md#limit-the-space-uploads-can-use-strongly-recommended)).
+1. Delete what is under each directory copied to a volume (`openldap/data`, `openldap/config`, `syslog-ng/log`, `freeradius/log`, `tftpd-hpa/log`, `tftpd-hpa/tftpboot/configs`, `tftpd-hpa/tftpboot/incoming`, `tftpd-hpa/tftpboot/firmware`, `/var/lib/docker`, `/var/lib/containerd` and `/var/log`) with `sudo find /mnt/sd<path> -mindepth 1 -delete`. Check each path before you delete. Leave three of them:
+   - `tftpd-hpa/tftpboot/configs` and `tftpd-hpa/tftpboot/incoming`: empty directories owned by root (see [TFTP](tftp.md#limit-the-space-uploads-can-use-strongly-recommended)).
    - `/var/log`: as it is. The host uses it when the NVMe is missing, and a new NVMe gets its copy from it.
 2. Run `sudo umount /mnt/sd`.
-3. Delete the image file: `sudo rm tftpd-hpa/configs.img`.
+3. Delete the image files: `sudo rm tftpd-hpa/configs.img tftpd-hpa/incoming.img`. `rm` tells of the ones you did not use.
 
 Leave the directories themselves. They are the mount points.
 
 ### Adding `incoming/` to a Koitohan already on the NVMe
 
-A Koitohan moved before `incoming/` came (see [TFTP](tftp.md)) has no volume for it. Make one, and add it to `/etc/fstab` and to the setting that makes Docker wait for the mounts (`docker.service.d/koitohan-mounts.conf`):
+A Koitohan moved before `incoming/` came (see [TFTP](tftp.md)) has no volume for it. Make one, and add it to `/etc/fstab`:
 
 ```sh
 R=$PWD
@@ -405,17 +396,16 @@ sudo lvcreate -L 1G -n incoming koitohan
 sudo mkfs.ext4 -q -L incoming /dev/koitohan/incoming
 sudo mkdir -p tftpd-hpa/tftpboot/incoming
 echo "/dev/koitohan/incoming    ${R}/tftpd-hpa/tftpboot/incoming ext4 noatime,nodev,nosuid,noexec,nofail,x-systemd.device-timeout=10s 0 2" | sudo tee -a /etc/fstab
-sudo sed -i "/^RequiresMountsFor=/s|\$| ${R}/tftpd-hpa/tftpboot/incoming|" /etc/systemd/system/docker.service.d/koitohan-mounts.conf
 sudo systemctl daemon-reload
 sudo mount tftpd-hpa/tftpboot/incoming
 sudo rmdir tftpd-hpa/tftpboot/incoming/lost+found
 sudo chown 1000:10001 tftpd-hpa/tftpboot/incoming
 sudo chmod 2770 tftpd-hpa/tftpboot/incoming
 make up
-make host_check      # "OK docker.service: waits for the mounts on 9 paths" (8 without the volume of /var/lib/containerd)
+make host_check      # "OK tftpd-hpa/tftpboot/incoming: 1000:10001 2770"
 ```
 
-Run the `sed` once: each run adds the path again. `make up` makes tftpd-hpa and OpenSSH again, with the new mount. If they were already made again with this version before the mount, `docker compose restart tftpd-hpa openssh` instead.
+Docker need not wait for this mount: the directory under it is owned by root, so uploads fail while it is missing. `make up` makes tftpd-hpa and OpenSSH again, with the new mount. If they were already made again with this version before the mount, `docker compose restart tftpd-hpa openssh` instead.
 
 ### Adding `/var/lib/containerd` to a Koitohan already on the NVMe
 
@@ -442,7 +432,7 @@ sudo reboot
 Run the `sed` once only. After the reboot:
 
 ```sh
-make host_check      # "OK docker.service: waits for the mounts on 9 paths" and "OK containerd.service: waits for the mount on /var/lib/containerd"
+make host_check      # "OK docker.service: waits for the mounts on 8 paths" and "OK containerd.service: waits for the mount on /var/lib/containerd"
 make up
 ```
 

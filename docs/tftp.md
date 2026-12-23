@@ -33,7 +33,7 @@ copy tftp://<host>/firmware/image.bin flash:
 
 TFTP has no authentication. Anyone who can reach 69/udp can write to `configs/` and `incoming/`. With no protection, uploaded data uses the disk of the Docker host. When that disk fills up, log collection, the LDAP database and the host itself stop working.
 
-To prevent this, it is strongly recommended to create a fixed-size image file and mount it on `configs/` before the first `make up`, and another on `incoming/`. The total size and the number of uploaded files are then bounded by the image, and a full image affects nothing but its directory.
+To prevent this, it is strongly recommended to create a fixed-size image file and mount it on `configs/` before the first `make up`, and another on `incoming/`. The total size and the number of uploaded files are then bounded by the image, and a full image affects nothing but its directory. The quick start in the [README](../README.md#quick-start) includes these steps.
 
 Run the following in the repository directory. This example creates a 256 MB image.
 
