@@ -61,15 +61,15 @@ STORAGE_PATHS=(
 )
 # Where a lost mount lets the stack start on the directory under it:
 # OpenLDAP seeds an empty LDAP directory, and the writes go to the
-# disk below. Neither configs/ (owned by root under the mount, so the
-# uploads fail), nor /var/log, nor the backups. The images and the
-# containers are in /var/lib/docker with overlay2, and in
-# /var/lib/containerd with the image store of containerd, the default of
-# a new install of Docker 29.
+# disk below. Neither configs/ nor incoming/ (owned by root under the
+# mount, so the uploads fail), nor /var/log, nor the backups. The
+# images and the containers are in /var/lib/docker with overlay2, and
+# in /var/lib/containerd with the image store of containerd, the
+# default of a new install of Docker 29.
 MOUNT_ORDER_PATHS=(
   openldap/data openldap/config
   syslog-ng/log freeradius/log tftpd-hpa/log
-  "${FIRMWARE_DIR}" "${INCOMING_DIR}"
+  "${FIRMWARE_DIR}"
   /var/lib/docker /var/lib/containerd
 )
 # containerd is a unit of its own, which has to wait for its directory
@@ -375,13 +375,19 @@ fi
 # seeds an empty LDAP directory there. A mount with nofail is not
 # ordered before local-fs.target, so nothing else makes them wait.
 # Nothing is printed when none of them is a mount point.
+# A mount of the same filesystem as its parent directory is left out:
+# that filesystem is mounted already. dockerd binds its root onto
+# itself, to make it shared, when the mount above it is private (as /
+# of WSL2), and the unit makes that mount itself.
 function check_unit_mounts() {
-  local UNIT=${1} MOUNT_PATH UNIT_STATE REQUIRED
+  local UNIT=${1} MOUNT_PATH DEVICE UNIT_STATE REQUIRED
   local MOUNTED=() NOT_REQUIRED=()
   shift
   for MOUNT_PATH in "$@"; do
     MOUNT_PATH=$(absolute_path "${MOUNT_PATH}")
-    findmnt -M "${MOUNT_PATH}" > /dev/null 2>&1 && MOUNTED+=("${MOUNT_PATH}")
+    DEVICE=$(findmnt -n -o MAJ:MIN -M "${MOUNT_PATH}" 2> /dev/null) || continue
+    [[ "${DEVICE}" == "$(findmnt -n -o MAJ:MIN -T "${MOUNT_PATH%/*}" 2> /dev/null)" ]] && continue
+    MOUNTED+=("${MOUNT_PATH}")
   done
   [[ ${#MOUNTED[@]} -gt 0 ]] || return 0
   UNIT_STATE=$(systemctl show -p LoadState -p RequiresMountsFor "${UNIT}" 2> /dev/null)

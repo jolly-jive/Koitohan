@@ -143,14 +143,16 @@ end                                  // どれもマウントポイントでな�
 
 - 1 の、リポジトリが SD カードの上にあるかは、`findmnt -T` で見たデバイスが `mmcblk*` かどうかで判定する。データが SD カードの上にあるだけなら、壊れてはいないので WARN にとどめる。
 - 1 で「LV がマウントされている」とは、マウントされたデバイスが NVMe か USB のディスクの上にあることとする（`lsblk -s` でたどった先に `nvme*` か `sd*` がある。`sd*` には SATA のディスクも入る）。LVM かどうかは見ない。SD カードの上の `configs.img` は、データのディスクの上にないと数える。OK の行には、データのあるディスクの名前を出す。リポジトリの判定も同じたどり方で、SD カードの上の LVM も SD カードと数える。
-- `incoming/` は、設計の前（2026-11-30 まで）は、まだないあいだ 1 と 2 の対象から外していた。いまは、ほかのパスと同じく対象にする。
+- `incoming/` は、設計の前（2026-11-30 まで）は、まだないあいだ 1 と 2 の対象から外していた。いまは 1 の対象にする。2 の対象からは、2026-12-22 に外した（下記）。
 - 2 は、LV かどうかではなく、マウントポイントかどうか（`findmnt --mountpoint`）で判定する。LVM を前提にしないので、amd64 のサーバでこいとはん管理者が独自にディスクをマウントした場合も、設定の抜けを見つけられる。マウントしていない環境（ふつうのサーバ）では何も出さない。
+- 2 は、親のディレクトリと同じファイルシステム（`MAJ:MIN` が同じ）のマウントを数えない（2026-12-22 に足した）。親のディレクトリがあれば、そのファイルシステムはマウント済みで、待つものがない。WSL2 では `/` が shared でないので、dockerd が起動のときに `/var/lib/docker` を自分自身に bind して shared にする（moby の `setupDaemonRootPropagation`。目印に `/run/docker/unmount-on-shutdown` を作る）。そのため、マウントポイントに見え、`RequiresMountsFor=` がないと NG になっていた。このマウントは docker.service が自分で作るもので、待たせても意味がない。マウント元の `[]` の中（`FSROOT`）とパスを比べる案は、親が `/` 以外にマウントされたファイルシステムのとき（`/var` が別のパーティションなど）に一致しないので採らなかった。
 - 2 の確認の対象は、マウントが外れたまま Docker が起動すると困るパスに限る。上の表のうち、次のパスである。
   - `openldap/data`、`openldap/config`: 空の LDAP ディレクトリが作られる。
-  - `syslog-ng/log`、`freeradius/log`、`tftpd-hpa/log`、`tftpd-hpa/tftpboot/firmware`、`tftpd-hpa/tftpboot/incoming`: 書き込みが SD カードに落ちて、マウントし直すと見えなくなる。`freeradius/log` は所有者が root になり、ログインがすべて拒否される。
+  - `syslog-ng/log`、`freeradius/log`、`tftpd-hpa/log`、`tftpd-hpa/tftpboot/firmware`: 書き込みが SD カードに落ちて、マウントし直すと見えなくなる。`freeradius/log` は所有者が root になり、ログインがすべて拒否される。
   - `/var/lib/docker`、`/var/lib/containerd`: イメージとコンテナがない状態で Docker が起動し、ビルドしたイメージが SD カードに書かれる。`/var/lib/containerd` は、`containerd.service` についても同じ確認をする。
 - 次のパスは 2 の対象にしない。9.1 節のレイアウトでは、これらを `RequiresMountsFor=` に並べても構わない。
   - `tftpd-hpa/tftpboot/configs`: 下のディレクトリが root の所有なので、アップロードが失敗する側に倒れる。いまの `configs.img` の環境でもマウントポイントだが、NG にはしない。
+  - `tftpd-hpa/tftpboot/incoming`: `configs/` と同じ。2026-11-30 に足したときは、ほかのパスと同じく 2 の対象にしたが、下のディレクトリは運用ガイドのどの手順でも root の所有のままである。対象のままだと、イメージファイルを使う1台の構成（README のクイックスタート）にも `RequiresMountsFor=` の設定が要るので、2026-12-22 に外した。
   - `/var/log`: journald のもので、Docker の起動の順序とは関係がない。サーバでは別のパーティションにすることも多く、NG にすると誤った警告になる。
   - `/var/backups/koitohan`: スタックの起動には使わない。
 - 既存の確認も、LV に合わせて直す。
@@ -165,7 +167,7 @@ end                                  // どれもマウントポイントでな�
 手順は運用ガイド（`docs/storage.md`）にある。要点は次のとおり。
 
 - スタックと Docker を止めてから写す。データを写すあいだに書き込まれないようにする。
-- 各ディレクトリの中身を、所有者とパーミッションを保ったまま、対応する LV に写す。`configs/` は `configs.img` の中身を写し、`/etc/fstab` の `configs.img` の行を LV の行に置き換える。
+- 各ディレクトリの中身を、所有者とパーミッションを保ったまま、対応する LV に写す。`configs/` と `incoming/` はイメージファイル（`configs.img` と `incoming.img`）の中身を写し、`/etc/fstab` のイメージファイルの行を LV の行に置き換える。
 - `/var/lib/docker` と `/var/lib/containerd` は、写すか空から始めるかを選べる。`/var/log` は写す（上の「`/var` の範囲」）。
 - 写したあとで `make host_check` と `bin/check_services.sh` で確かめる。
 
