@@ -84,7 +84,7 @@ NVMe の全体を LVM の1つの物理ボリュームにし、ボリュームグ
    sudo systemctl stop docker.socket docker.service containerd.service
    ```
 
-4. 各ディレクトリを、対応する論理ボリュームに写します。`rsync -a` は、ファイルとディレクトリ自身の所有者とパーミッション(たとえば `firmware/` と `configs/` の `2770`)を保ち、git が追跡している `.gitkeep` も写します。`mkfs.ext4` が作る `lost+found` は消します。残すと、`make host_check` が所有者の違うファイルとして数えるためです。`configs/` は、いまマウントされているイメージファイルの中身を写します。
+4. 各ディレクトリを、対応する論理ボリュームに写します。`rsync -a` は、ファイルとディレクトリ自身の所有者とパーミッション(たとえば `firmware/` と `configs/` の `2770`)を保ち、git が追跡している `.gitkeep` も写します。`mkfs.ext4` が作る `lost+found` は消します。残すと、`make host_check` が所有者の違うファイルとして数えるためです。`configs/` と `incoming/` は、いまマウントされているイメージファイルの中身を写します。
 
    ```sh
    sudo mkdir -p /mnt/koitohan
@@ -100,30 +100,21 @@ NVMe の全体を LVM の1つの物理ボリュームにし、ボリュームグ
    copy_to radius      freeradius/log
    copy_to tftplog     tftpd-hpa/log
    copy_to configs     tftpd-hpa/tftpboot/configs
+   copy_to incoming    tftpd-hpa/tftpboot/incoming
    copy_to firmware    tftpd-hpa/tftpboot/firmware
    copy_to docker      /var/lib/docker
    copy_to containerd  /var/lib/containerd
    copy_to varlog      /var/log
    ```
 
-   `incoming/` は新しいディレクトリで、写すものがありません。論理ボリュームに所有者とパーミッションを与え、マウントポイントを root の所有で作ります。
-
-   ```sh
-   sudo mount /dev/koitohan/incoming /mnt/koitohan \
-     && sudo rmdir /mnt/koitohan/lost+found \
-     && sudo chown 1000:10001 /mnt/koitohan \
-     && sudo chmod 2770 /mnt/koitohan
-   sudo umount /mnt/koitohan
-   sudo mkdir -p tftpd-hpa/tftpboot/incoming
-   ```
-
    `/var/lib/docker` と `/var/lib/containerd` は、写さずに空から始めても構いません(`copy_to` を飛ばします)。その場合は、次の `make up` で Docker がイメージをビルドし直し、取得し直します。`/var/log` は写してください。パッケージがインストールのときに中にディレクトリを作っていて、それを作り直すものはありません。
 
-5. 起動のときに論理ボリュームをマウントするようにします。まず、`/etc/fstab` の `configs.img` の行をコメントにします。**残さないでください。** `configs/` の行が2つあると、systemd は1つ目のイメージファイルをマウントし、論理ボリュームの行はジャーナルに一言残すだけで捨てます。`make host_check` が警告します。
+5. 起動のときに論理ボリュームをマウントするようにします。まず、`/etc/fstab` の `configs.img` と `incoming.img` の行をコメントにします。**残さないでください。** `configs/` の行が2つあると、systemd は1つ目のイメージファイルをマウントし、論理ボリュームの行はジャーナルに一言残すだけで捨てます。`make host_check` が警告します。
 
    ```sh
    sudo sed -i '\|/tftpd-hpa/configs\.img |s|^|# |' /etc/fstab
-   grep configs /etc/fstab      # configs.img の行が "# " で始まっていること
+   sudo sed -i '\|/tftpd-hpa/incoming\.img |s|^|# |' /etc/fstab
+   grep '\.img ' /etc/fstab      # configs.img と incoming.img の行が "# " で始まっていること
    ```
 
    続いて、論理ボリュームの行を足します。
@@ -176,7 +167,7 @@ NVMe の全体を LVM の1つの物理ボリュームにし、ボリュームグ
 
    ```sh
    findmnt -n -o TARGET,SOURCE | grep koitohan
-   make host_check      # "OK storage: the data is on nvme0n1"、"OK docker.service: waits for the mounts on 9 paths"、"OK containerd.service: waits for the mount on /var/lib/containerd"
+   make host_check      # "OK storage: the data is on nvme0n1"、"OK docker.service: waits for the mounts on 8 paths"、"OK containerd.service: waits for the mount on /var/lib/containerd"
    make up
    bin/check_services.sh
    ```
@@ -387,17 +378,17 @@ sudo mount --bind / /mnt/sd
 ls -la /mnt/sd/srv/koitohan/openldap/data    # 以前の中身
 ```
 
-1. 論理ボリュームに写したディレクトリ(`openldap/data`、`openldap/config`、`syslog-ng/log`、`freeradius/log`、`tftpd-hpa/log`、`tftpd-hpa/tftpboot/configs`、`tftpd-hpa/tftpboot/firmware`、`/var/lib/docker`、`/var/lib/containerd`、`/var/log`)の下を、それぞれ `sudo find /mnt/sd<パス> -mindepth 1 -delete` で消します。消す前に、パスを1つずつ確かめてください。ただし、次の2つは残します。
-   - `tftpd-hpa/tftpboot/configs`: root の所有の空のディレクトリのままにします([TFTP](tftp.ja.md#アップロード先の容量を制限する強く推奨))。
+1. 論理ボリュームに写したディレクトリ(`openldap/data`、`openldap/config`、`syslog-ng/log`、`freeradius/log`、`tftpd-hpa/log`、`tftpd-hpa/tftpboot/configs`、`tftpd-hpa/tftpboot/incoming`、`tftpd-hpa/tftpboot/firmware`、`/var/lib/docker`、`/var/lib/containerd`、`/var/log`)の下を、それぞれ `sudo find /mnt/sd<パス> -mindepth 1 -delete` で消します。消す前に、パスを1つずつ確かめてください。ただし、次の3つは残します。
+   - `tftpd-hpa/tftpboot/configs` と `tftpd-hpa/tftpboot/incoming`: root の所有の空のディレクトリのままにします([TFTP](tftp.ja.md#アップロード先の容量を制限する強く推奨))。
    - `/var/log`: そのままにします。NVMe がないときにホストが使い、新しい NVMe に写す元にもなります。
 2. `sudo umount /mnt/sd` を実行します。
-3. イメージファイルを消します(`sudo rm tftpd-hpa/configs.img`)。
+3. イメージファイルを消します(`sudo rm tftpd-hpa/configs.img tftpd-hpa/incoming.img`)。使っていなかったものは、`rm` がないと表示します。
 
 ディレクトリ自体は残してください。マウントポイントです。
 
 ### NVMe に移したあとで `incoming/` を足す
 
-`incoming/`([TFTP](tftp.ja.md))ができる前に移した Koitohan には、その論理ボリュームがありません。作って、`/etc/fstab` と、Docker がマウントを待つ設定(`docker.service.d/koitohan-mounts.conf`)に足します。
+`incoming/`([TFTP](tftp.ja.md))ができる前に移した Koitohan には、その論理ボリュームがありません。作って、`/etc/fstab` に足します。
 
 ```sh
 R=$PWD
@@ -405,17 +396,16 @@ sudo lvcreate -L 1G -n incoming koitohan
 sudo mkfs.ext4 -q -L incoming /dev/koitohan/incoming
 sudo mkdir -p tftpd-hpa/tftpboot/incoming
 echo "/dev/koitohan/incoming    ${R}/tftpd-hpa/tftpboot/incoming ext4 noatime,nodev,nosuid,noexec,nofail,x-systemd.device-timeout=10s 0 2" | sudo tee -a /etc/fstab
-sudo sed -i "/^RequiresMountsFor=/s|\$| ${R}/tftpd-hpa/tftpboot/incoming|" /etc/systemd/system/docker.service.d/koitohan-mounts.conf
 sudo systemctl daemon-reload
 sudo mount tftpd-hpa/tftpboot/incoming
 sudo rmdir tftpd-hpa/tftpboot/incoming/lost+found
 sudo chown 1000:10001 tftpd-hpa/tftpboot/incoming
 sudo chmod 2770 tftpd-hpa/tftpboot/incoming
 make up
-make host_check      # "OK docker.service: waits for the mounts on 9 paths"(/var/lib/containerd の論理ボリュームがなければ 8)
+make host_check      # "OK tftpd-hpa/tftpboot/incoming: 1000:10001 2770"
 ```
 
-`sed` は1回だけ実行します。実行するたびにパスが足されます。`make up` が、新しいマウントで tftpd-hpa と OpenSSH を作り直します。マウントの前に、この版ですでに作り直していた場合は、代わりに `docker compose restart tftpd-hpa openssh` を実行します。
+Docker にこのマウントを待たせる必要はありません。下のディレクトリが root の所有なので、マウントされていなければアップロードが失敗します。`make up` が、新しいマウントで tftpd-hpa と OpenSSH を作り直します。マウントの前に、この版ですでに作り直していた場合は、代わりに `docker compose restart tftpd-hpa openssh` を実行します。
 
 ### NVMe に移したあとで `/var/lib/containerd` を足す
 
@@ -442,7 +432,7 @@ sudo reboot
 `sed` は1回だけ実行します。再起動したら、次を実行します。
 
 ```sh
-make host_check      # "OK docker.service: waits for the mounts on 9 paths" と "OK containerd.service: waits for the mount on /var/lib/containerd"
+make host_check      # "OK docker.service: waits for the mounts on 8 paths" と "OK containerd.service: waits for the mount on /var/lib/containerd"
 make up
 ```
 

@@ -65,6 +65,29 @@ sudo chown -R 101:101 freeradius/log
 sudo chown 1000:10001 tftpd-hpa/tftpboot/firmware
 sudo chmod 2770 tftpd-hpa/tftpboot/firmware
 sudo install -m 644 -o root -g root logrotate/koitohan /etc/logrotate.d/koitohan
+```
+
+続けて、TFTP のアップロード先の `configs/` と `incoming/` に、それぞれイメージファイルを作ってマウントします。256MB のイメージを作る例です。
+
+```sh
+sudo fallocate -l 256M tftpd-hpa/configs.img
+sudo mkfs.ext4 -m 0 tftpd-hpa/configs.img
+sudo mkdir -p tftpd-hpa/tftpboot/configs
+echo "$PWD/tftpd-hpa/configs.img $PWD/tftpd-hpa/tftpboot/configs ext4 loop,noatime,nodev,nosuid,noexec 0 2" | sudo tee -a /etc/fstab
+sudo fallocate -l 256M tftpd-hpa/incoming.img
+sudo mkfs.ext4 -m 0 tftpd-hpa/incoming.img
+sudo mkdir -p tftpd-hpa/tftpboot/incoming
+echo "$PWD/tftpd-hpa/incoming.img $PWD/tftpd-hpa/tftpboot/incoming ext4 loop,noatime,nodev,nosuid,noexec 0 2" | sudo tee -a /etc/fstab
+sudo systemctl daemon-reload
+sudo mount "$PWD/tftpd-hpa/tftpboot/configs"
+sudo mount "$PWD/tftpd-hpa/tftpboot/incoming"
+sudo chown 1000:10001 tftpd-hpa/tftpboot/configs tftpd-hpa/tftpboot/incoming
+sudo chmod 2770 tftpd-hpa/tftpboot/configs tftpd-hpa/tftpboot/incoming
+```
+
+確かめて、スタックを起動します。
+
+```sh
 make host_check        # ここまでの手作業を確かめる
 make up
 ```
@@ -79,7 +102,9 @@ FreeRADIUS は uid 101 で動作し、`freeradius/log/` にログを書き込み
 
 `install` は、ログのローテーションの設定を Docker ホストの logrotate に渡します(「[ローテーション](docs/logs.ja.md#ローテーション)」を参照)。
 
-`firmware/` の `chown` と `chmod` は、SSH でログインしたユーザーのうち、ロール `admin` のユーザーにだけこのディレクトリを開きます(「[ユーザーズガイド](docs/user-guide.ja.md#ファームウェアを配るコンフィグを取り出すadmin-のみ)」を参照)。`configs/` と `incoming/` の同じ設定は、「[TFTP](docs/tftp.ja.md)」の手順に含まれています。
+`firmware/`、`configs/`、`incoming/` の `chown` と `chmod` は、SSH でログインしたユーザーのうち、ロール `admin` のユーザーにだけこれらのディレクトリを開きます(「[ユーザーズガイド](docs/user-guide.ja.md#ファームウェアを配るコンフィグを取り出すadmin-のみ)」を参照)。
+
+TFTP には認証がなく、69/udp に到達できる相手は誰でも `configs/` と `incoming/` にアップロードできます。イメージファイルは、アップロードが使える容量を制限し、ホストのディスクがいっぱいになるのを防ぎます(「[アップロード先の容量を制限する](docs/tftp.ja.md#アップロード先の容量を制限する強く推奨)」を参照)。`configs/` と `incoming/` の `chown` と `chmod` は、`mount` の後に実行してください。イメージの下のディレクトリが root の所有のまま残るので、イメージがマウントされていないときは、アップロードがホストのディスクに書き込まれずに失敗します。
 
 `make host_check` は、Docker ホストの状態のうち `make` が作らないものを確かめます。`sudo` を使わずに実行でき、何も変更しません。対象は次のとおりです。
 

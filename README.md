@@ -65,6 +65,29 @@ sudo chown -R 101:101 freeradius/log
 sudo chown 1000:10001 tftpd-hpa/tftpboot/firmware
 sudo chmod 2770 tftpd-hpa/tftpboot/firmware
 sudo install -m 644 -o root -g root logrotate/koitohan /etc/logrotate.d/koitohan
+```
+
+Then make an image file for `configs/` and another for `incoming/`, where TFTP uploads go, and mount them. This example makes images of 256 MB.
+
+```sh
+sudo fallocate -l 256M tftpd-hpa/configs.img
+sudo mkfs.ext4 -m 0 tftpd-hpa/configs.img
+sudo mkdir -p tftpd-hpa/tftpboot/configs
+echo "$PWD/tftpd-hpa/configs.img $PWD/tftpd-hpa/tftpboot/configs ext4 loop,noatime,nodev,nosuid,noexec 0 2" | sudo tee -a /etc/fstab
+sudo fallocate -l 256M tftpd-hpa/incoming.img
+sudo mkfs.ext4 -m 0 tftpd-hpa/incoming.img
+sudo mkdir -p tftpd-hpa/tftpboot/incoming
+echo "$PWD/tftpd-hpa/incoming.img $PWD/tftpd-hpa/tftpboot/incoming ext4 loop,noatime,nodev,nosuid,noexec 0 2" | sudo tee -a /etc/fstab
+sudo systemctl daemon-reload
+sudo mount "$PWD/tftpd-hpa/tftpboot/configs"
+sudo mount "$PWD/tftpd-hpa/tftpboot/incoming"
+sudo chown 1000:10001 tftpd-hpa/tftpboot/configs tftpd-hpa/tftpboot/incoming
+sudo chmod 2770 tftpd-hpa/tftpboot/configs tftpd-hpa/tftpboot/incoming
+```
+
+Check, and start the stack:
+
+```sh
 make host_check        # check the steps above
 make up
 ```
@@ -79,7 +102,9 @@ FreeRADIUS runs as uid 101 and writes its logs to `freeradius/log/`. Without the
 
 The `install` hands the configuration of the log rotation to logrotate on the Docker host (see [Rotation](docs/logs.md#rotation)).
 
-The `chown` and `chmod` on `firmware/` open the directory to the users with the role `admin`, and to no other user who logs in over SSH (see the [user guide](docs/user-guide.md#handing-out-firmware-and-taking-out-configurations-admin-only)). The steps in [TFTP](docs/tftp.md) do the same for `configs/` and `incoming/`.
+The `chown` and `chmod` on `firmware/`, `configs/` and `incoming/` open the directories to the users with the role `admin`, and to no other user who logs in over SSH (see the [user guide](docs/user-guide.md#handing-out-firmware-and-taking-out-configurations-admin-only)).
+
+TFTP has no authentication, and anyone who reaches 69/udp can upload to `configs/` and `incoming/`. The image files bound what the uploads can use, so that they do not fill the disk of the host (see [Limit the space uploads can use](docs/tftp.md#limit-the-space-uploads-can-use-strongly-recommended)). Run the `chown` and `chmod` of `configs/` and `incoming/` after the `mount`: the directories under the images stay owned by root, and uploads fail, instead of landing on the disk of the host, while an image is not mounted.
 
 `make host_check` checks the state of the Docker host that `make` does not make. It runs without `sudo` and changes nothing. It looks at:
 
