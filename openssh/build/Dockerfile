@@ -17,7 +17,11 @@ RUN tar -xzf /tmp/passwdqc.tar.gz -C /tmp \
 
 FROM alpine:3.24
 
-RUN apk add --no-cache \
+# The alpine image is not rebuilt for each security fix of its packages
+# (busybox, openssl, zlib), so upgrade them here. A rebuild picks up new
+# fixes only with --pull --no-cache.
+RUN apk upgrade --no-cache \
+ && apk add --no-cache \
       gzip \
       linux-pam \
       nftables \
