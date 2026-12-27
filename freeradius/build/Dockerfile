@@ -1,6 +1,6 @@
 # The image of FreeRADIUS, with a packet filter put in front of it. See
 # entrypoint.sh for why.
-FROM cayenneryo/freeradius-server:4.0.41575-devel-ubuntu26-3af4e9e-r2
+FROM cayenneryo/freeradius-server:4.0.41843-devel-ubuntu26-e87f614-r1
 
 RUN apt-get update \
  && apt-get install -y --no-install-recommends nftables \
