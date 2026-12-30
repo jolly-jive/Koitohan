@@ -36,4 +36,10 @@ X11Forwarding no
 
 PrintMotd no
 
+# Compression inside SSH leaks through the length of what is sent
+# (OpenSSH 10.6 fixed one such attack, and 10.7 plans to drop compression,
+# starting with this default). The users here gain nothing from it on a
+# local network, so leave it off even after the fixes.
+Compression no
+
 Subsystem sftp internal-sftp

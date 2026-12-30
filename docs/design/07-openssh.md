@@ -165,6 +165,7 @@ PID 1 は Docker の init（`init: true`）とし、ユーザが残したプロ�
 - 認証は PAM の `pam_ldap` だけで行う。ログインできるのは、全ユーザ共通のグループを主グループとするユーザに限る（`AllowGroups`）。root と、イメージに元からあるアカウントではログインできない。
 - ポートフォワーディングは、UNIX ソケット、エージェント、X11、トンネル、リモートの TCP を無効にした。ローカルの TCP は、`OPENSSH_EGRESS` が `ssh` を含むときと `any` のときだけ許す（`AllowTcpForwarding local`。それ以外は `no`。7.8 節）。`sshd_config` の冒頭で `/run/koitohan/sshd_forwarding.conf` を `Include` する。sshd は最初に読んだ値を使うので、こちらが `sshd_config` の `AllowTcpForwarding no` より優先される。`sshd_config` の値は、ファイルが何も書いていないときの備えである。
 - 同じ接続元からの認証の失敗が続くと、sshd がその接続元を一時的に拒否する（`PerSourcePenalties`。OpenSSH の既定の動作）。スモークテストは意図して失敗を重ねるので、テストのときだけ無効にする。
+- 圧縮は無効にした（`Compression no`）。SSH の中での圧縮は、送る内容の長さから中身が漏れる弱点を抱えている。OpenSSH 10.6 がその1つを直し、10.7 は圧縮をなくす方針を示した（手始めがサーバの既定を無効にすること）。手元のネットワークの中で使うので、圧縮で得るものはない。修正が Alpine のパッケージに入ったあとも、無効のままにする。
 - `scp` は、SFTP を使う現在の方式でも、従来の方式（`scp -O`）でも動く。後者のために `openssh-client-common` を入れている。`ssh` コマンドは入れていない。
 - 圧縮されたログ（6.2 節）を読むために、`gzip` パッケージを入れている（`zgrep`、`zless` など）。busybox にあるのは `zcat` だけである。
 
