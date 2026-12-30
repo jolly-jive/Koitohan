@@ -1971,6 +1971,12 @@ logs|readonly01|${PASS_READONLY}|smoke LINK-3|zgrep -h LINK-3 /logs/Hosts/*/*.lo
 logs|readonly01|${PASS_READONLY}|koitohan-smoke [allowed]|grep -h -o -F 'koitohan-smoke [allowed]' /logs/Hosts/${HOST_LOG:-missing}
 CASES
 
+# sshd refuses compression even when the client asks for it. The key
+# exchange shows it before any login, so no password is sent.
+OUT=$(timeout 20 ssh "${SSH_OPTS[@]}" -v -o Compression=yes -o BatchMode=yes \
+  "nobody01@${SSH_ADDR}" true 2>&1 < /dev/null)
+check_found 'ssh compression' 'openssh' 'compression: none' "${OUT}"
+
 check_read_only openssh
 check_read_only openldap
 
